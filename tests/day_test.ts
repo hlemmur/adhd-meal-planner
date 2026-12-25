@@ -220,6 +220,36 @@ Deno.test("a dairy-only breakfast gains a non-dairy main from the catalog", asyn
   const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
   if (main.id !== "grain") throw Error("dairy remained breakfast main");
 });
+Deno.test("a blocked grain breakfast uses the highest-protein unused catalog group", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+    {
+      ...catalog[0]!,
+      id: "chicken",
+      name: "Chicken",
+      proteinGroup: "poultry",
+      per100: { kcal: 200, protein: 10, carbs: 25, fat: 6 },
+    },
+  ];
+  const dairyOnly = day.map((meal) => ({
+    ...meal,
+    ingredients: [{ id: "milk", amount: Number(meal.ingredients[0]?.amount) }],
+  }));
+  const result = await generateDay(
+    profile,
+    mixedCatalog,
+    () => Promise.resolve(JSON.stringify(dairyOnly)),
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy", "grain"],
+  );
+  if (result.status !== "ready") throw Error("high protein main missing");
+  const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
+  const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  if (main.id !== "chicken") throw Error("unused protein group not used");
+});
 Deno.test("out-of-tolerance portions are repaired without another model call", async () => {
   const over = structuredClone(day);
   over[0]!.ingredients[0]!.amount = 300;
