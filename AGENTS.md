@@ -3,7 +3,7 @@
 ## SDLC tracking
 
 - Tracking: Linear
-- Team: Radical Creation Dev. Project: ADHD Meal Planner. Parent: CAR-150.
+- Team: Radical Creation Dev. Project: ADHD Meal Planner. Parent: RCD-150.
 - Canonical product spec: `docs/mvp-spec.md`; root `MVP_PLAN.md` is historical reference.
 - Task snapshot: `docs/implementation-tasks.md`; refresh the live ticket before work.
 

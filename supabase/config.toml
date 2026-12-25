@@ -58,3 +58,9 @@ enabled = false
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/health/index.ts"
+
+[functions.telegram]
+verify_jwt = false
+
+[functions.telegram-worker]
+verify_jwt = false
