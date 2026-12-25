@@ -1,12 +1,12 @@
 # ADHD-aware Telegram Meal Planner — canonical MVP specification
 
-Approved Supabase/free-tier plan with subsequent decisions applied. Historical full plan: [MVP_PLAN.md](../MVP_PLAN.md). Execution tracker: [CAR-150](https://linear.app/radical-creation/issue/CAR-150/mvp-adhd-aware-telegram-meal-planner). Detailed task requirements: [implementation-tasks.md](implementation-tasks.md).
+Approved Supabase/free-tier plan with subsequent decisions applied. Historical full plan: [MVP_PLAN.md](../MVP_PLAN.md). Execution tracker: [CAR-150](https://linear.app/radical-creation/issue/CAR-150/mvp-adhd-aware-telegram-meal-planner). Historical task breakdown (predates the personal pilot and inventory changes): [implementation-tasks.md](implementation-tasks.md).
 
 GitHub destination: public `hlemmur/adhd-meal-planner`. Task #0 preserves the original local plan commit.
 
 ## Summary
 
-Build an English-language Telegram bot for a small invited pilot of adults, each planning for one person.
+Build an English-language Telegram bot for one adult pilot using a privately configured profile.
 
 Use **TypeScript, Supabase Free, and Gemini Flash’s free API quota**. Supabase hosts the application workflow, database, scheduled jobs, and queues; Google hosts the model. No continuously running server or paid infrastructure is required.
 
@@ -14,38 +14,66 @@ Launch with **ICA Kvantum BEA Livsmedel only**, maintenance nutrition goals, and
 
 ## Product behaviour
 
-### Resumable onboarding
+### Personal pilot
 
-Ask one question per message, usually offering four or five choices. Support multi-select with **Done**, free-text corrections, **Back**, and **Pause**. Save progress after each answer.
+The operator provisions one adult profile and authorises one private Telegram chat. Reject other senders before processing messages or attachments. Start directly with the plan or the next useful action. Defer the onboarding quiz, profile editor and multi-user enrolment.
 
-Collect:
+Keep the pilot's actual values in private storage. Use a typed profile for dietary rules, exclusions, preferences, equipment, cooking limits, nutrition targets, budget, store, timezone and schedules. Validate required fields before planning and report missing field names to the operator. Keep personal values, chat IDs, receipts and feedback out of the public repository, fixtures and logs. Use synthetic examples in tests.
 
-- Adult eligibility, consent, timezone, and reminder preferences.
-- Preferred ICA store by name/location. Show BEA’s verified name and address for confirmation; explain that other stores are unsupported during the pilot.
-- Optional gender identity; separately explain the sex parameter used for the energy equation. Collect age, height, weight, and activity level.
-- Allergies, dietary exclusions, weekly maximum budget, shopping day/time, kitchen equipment, and cooking-time tolerance.
-- Preferences through short rounds covering proteins, vegetables, carbohydrates, cuisines, spice, textures, and example meals.
-- Pantry quantities through a suggested checklist.
+Keep planning and scheduling parameterised by profile. A future onboarding flow can populate the same fields. For the pilot, accept corrections to inventory, purchases and meal feedback through chat. The operator manages profile changes privately. Support maintenance planning for adults outside pregnancy, breastfeeding and condition-specific nutrition.
 
-Support maintenance goals only. Pregnancy, breastfeeding, minors, and condition-specific nutrition are outside automated nutrition planning in this MVP.
+### Schedule and plan acceptance
 
-### Plans and reminders
+Use the profile's local timezone and handle daylight saving. The pilot schedule is:
 
-- On the selected shopping day, propose seven days of breakfast, lunch, and dinner, starting that day.
-- Include recipes, portions, calculated nutrition, and a categorised grocery list with full-pack quantities.
-- Show estimated cart cost, remaining budget, price confidence, and offer conditions.
-- Offer **Use this week**, **Change a meal**, and **Edit preferences**.
-- Activate a proposed plan only after acceptance.
-- Each morning, send the complete day’s plan and recipes in readable, numbered messages.
-- At each meal time, send its recipe with **Start**, **Snooze**, **Swap**, and **Skip**.
-- Support `/today`, `/week`, `/shopping`, `/settings`, `/pause`, and `/delete_me`.
-- Accept preference corrections through ordinary conversation. Do not automatically compensate for skipped meals.
+| When           | Telegram delivery                                                                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sunday         | Propose the following Monday–Sunday plan and grocery checklist. Check inventory and offers first. If supplies cover the week, explain that shopping can wait. |
+| Thursday       | Send the current inventory for review and offer approval or corrections.                                                                                      |
+| Daily at 09:00 | Send today's complete recipes, including breakfast.                                                                                                           |
+| Daily at 13:00 | Remind the user to eat lunch and link to its recipe.                                                                                                          |
+| Daily at 19:00 | Remind the user to eat dinner and link to its recipe.                                                                                                         |
+
+Configure Sunday and Thursday send times privately. Sunday planning preserves the current Sunday meals. Offer **Use this week** and **Change a meal**. Only an accepted version drives daily messages. If no plan is active, offer to review the proposal instead of sending a stale reminder. Recheck future meals against confirmed changes and offer validated substitutions. Preserve completed meals and avoid automatic compensation for skips.
+
+Support `/today`, `/week`, `/shopping`, `/inventory`, `/pause`, `/resume` and confirmed `/delete_me`. Pause stops scheduled generation and delivery. Resume schedules future events only. Deduplicate deliveries by profile, local date and event type. Suppress stale reminders after outages.
+
+### Recipes and feedback
+
+Send each recipe with a descriptive title, a reference photo when available, total elapsed time, estimated calories and protein, portions, a separate ingredient list with exact quantities including seasonings, oils and sauces, then 3–5 numbered steps with heat and timing. Include all ingredients named in the title. Preserve the full recipe if a photo fails.
+
+Place **❤️ Like** and **✅ Done** side by side on every recipe. Keep **Start**, **Snooze**, **Swap** and **Skip** available for meal actions. Use inline buttons as the primary controls. Accept short replies such as “lunch done” or “liked the sauce”. Ask which meal only when ambiguous. Native reactions are optional for a future integration. Telegram requires explicit subscription and administrator status for reaction updates, and its standard reaction list lacks ✅. See the [Bot API](https://core.telegram.org/bots/api#update).
+
+- **Like** records positive feedback independently of cooking. Learn from explicit comments about flavours, techniques, textures, ingredients and effort. Silence conveys no preference or completion.
+- **Done** confirms preparation of the displayed portions. Apply any reported substitutions and actual quantities. Deduct ingredients once per meal occurrence across buttons, messages, reminders and retries. Show a short confirmation with a correction option.
+- Record confirmed cooked leftovers separately. Eating a leftover reduces that stock without charging the original ingredients again. Corrections adjust the prior entry by the difference. Reject stale actions for superseded recipes and show the current version.
+- Use feedback and confirmed meal history to choose future dishes. Preserve both Like and Done when used together.
+
+### Inventory and reconciliation
+
+Maintain a running inventory from confirmed starting stock, purchases, preparation, leftovers and corrections. Track ingredient, remaining quantity and unit, storage location, opened status, known opening and expiry dates, confirmed or estimated quantity and use priority. Link each change to its source. Apply inventory changes and their duplicate protection atomically.
+
+Review usable stock before planning. Reserve quantities across the week to avoid double allocation. Proposals and reservations leave actual stock intact. Exclude depleted or unsafe items. Flag uncertain quantities and ask for confirmation before relying on them. Prioritise safe use of opened perishables and plan how to use or freeze the remainder. Never infer consumption or disposal from time alone.
+
+On Thursday and on demand, send a compact inventory grouped by storage location. Highlight uncertain quantities, discrepancies, opened items and approaching expiry. Offer **Approve** and **Adjust**. Ask only about changed or uncertain items. Accept corrections such as “no milk left”. Apply them before further planning. If stock changed since the review was sent, refresh the affected entries before approval.
+
+### Shopping checklist and receipts
+
+Show planned total, remaining budget, a compact progress bar, collected count and running subtotal. Group rows by department. Each row has a toggle, item name, pack size or quantity, SEK price, price confidence and applicable offer dates. Strike through collected rows. Toggling changes collection state only. Flag incomplete totals and allow unchecking. Preserve the checklist across sessions.
+
+Accept a receipt directly in the private chat as a Telegram photo, image document or PDF without a command. Download through Telegram and use Gemini Flash to extract store, date, items, quantities, prices, discounts, rewards and total into structured data. Check file type and size before processing. For oversized files, request a smaller copy within the [Bot API download limit](https://core.telegram.org/bots/api#getfile). For unreadable uploads, request a clearer image or accept a typed purchase summary.
+
+Match purchases to planned items and substitutions. Separate additional food, treats, pantry replenishment and non-food spending. Reconcile line totals and discounts with the receipt total. Show actual food spending against the planned basket, explain differences and flag ambiguous lines or unallocated discounts. Ask only for necessary corrections, then offer **Confirm purchases**. Support manual confirmation without a receipt.
+
+On confirmation, record actual food spending and add purchased stock together. Exclude non-food items from the food budget. Prevent repeated imports using receipt identity and transaction details, including resends as a different file. Flag possible matches for review. Reconcile a receipt against previously confirmed purchases instead of adding them again. If actual spending exceeds the ceiling, report it and block further proposed spending. Recalculate remaining needs before swaps.
+
+Process uploads privately with minimal retention. Exclude payment and loyalty identifiers from stored records. Remove raw files after processing and keep only the purchase details needed for reconciliation. Never publish receipt images, extracted personal data or download URLs.
 
 ## Planning rules
 
 ### Nutrition
 
-Calculate targets in application code using Mifflin–St Jeor and documented activity multipliers.
+Use privately configured maintenance targets for the pilot. Support calculation from profile inputs using Mifflin–St Jeor and documented activity multipliers when explicit targets are absent. Apply profile-specific meal allocations, including any planned snack share, before using defaults.
 
 Defaults:
 
@@ -61,10 +89,10 @@ Recalculate and validate after every portion, recipe, ingredient, or profile cha
 
 ### Taste, effort, and variety
 
-- Default cooking-time limit: 25 minutes, adjustable during onboarding.
+- Default cooking-time limit: 25 minutes, overridden by the profile. Enforce total elapsed time including prep, preheating, cooking and assembly.
 - No identical meals within the week.
 - Target at least four preferred cuisine families weekly, where preferences permit.
-- Vary main ingredients, methods, textures, and flavour profiles across adjacent meals.
+- Rotate main ingredients across consecutive meals and main proteins across consecutive days. Vary methods, textures and flavours. Prefer seasonal ingredients where practical.
 - Lunch and dinner normally combine a main component, vegetables, and a sauce/dressing or contrasting garnish.
 - Use three to five concise recipe steps with clear timings.
 - Reuse ingredients across distinct dishes; do not impose the plugin’s ten-ingredient limit.
@@ -78,7 +106,7 @@ Recalculate and validate after every portion, recipe, ingredient, or profile cha
 - Try cheaper compliant alternatives first. If necessary, automatically use the remaining margin, clearly showing this.
 - Never approve a calculated cart above the absolute maximum.
 - Cost full purchasable packs, including pantry replenishment.
-- Deduct pantry stock only when the user confirms sufficient quantities.
+- Subtract confirmed usable inventory from shopping needs. Include actual spending for the planning week when checking additional purchases. Associate Sunday purchases with the upcoming plan once.
 - Apply offers only when quantity, membership, channel, purchase-limit, and validity conditions are met.
 - Keep physical-store and online prices separate.
 
@@ -96,13 +124,13 @@ The pilot provides a **budget-checked estimated cart**, not guaranteed checkout 
 
 Use one hosted Supabase project in an available EU region:
 
-| Component                 | Responsibility                                                                                  |
-| ------------------------- | ----------------------------------------------------------------------------------------------- |
-| TypeScript Edge Functions | Telegram webhook, onboarding, planning stages, validation, delivery                             |
-| PostgreSQL                | Profiles, preferences, products, nutrition, recipes, plan versions, schedules, delivery records |
-| Supabase Cron             | Find due reminders, weekly planning events, retries, and data refreshes                         |
-| Supabase Queues           | Durable planning and delivery tasks                                                             |
-| Secrets and Vault         | Telegram/Gemini credentials and authenticated scheduled invocations                             |
+| Component                 | Responsibility                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| TypeScript Edge Functions | Telegram webhook, receipt processing, planning stages, validation, delivery                                                          |
+| PostgreSQL                | Profiles, inventory movements, receipts, spending, checklists, feedback, recipes, nutrition, plan versions, schedules and deliveries |
+| Supabase Cron             | Find due reminders, weekly planning events, retries, and data refreshes                                                              |
+| Supabase Queues           | Durable planning and delivery tasks                                                                                                  |
+| Secrets and Vault         | Telegram/Gemini credentials and authenticated scheduled invocations                                                                  |
 
 Use the included function endpoints; no custom domain is required.
 
@@ -147,22 +175,25 @@ Use Supabase CLI for real local PostgreSQL, functions, and migrations. Use deter
 
 Implement one vertical slice at a time using TDD:
 
-1. Resumable onboarding and BEA confirmation.
+1. Private profile provisioning, authorised chat and BEA configuration.
 2. Single-day nutrition calculation and validated recipes.
 3. Seven-day variety, shopping quantities, and budget enforcement.
-4. Plan acceptance, reminders, swaps, and preference updates.
-5. Live integrations, free-tier benchmarks, and invited-pilot deployment.
+4. Plan acceptance, checklist, receipt confirmation, inventory, feedback, reminders and swaps.
+5. Live integrations, free-tier benchmarks, and personal pilot deployment.
 
 Test through public interfaces:
 
-- Interrupted onboarding, allergies, ambiguous stores, unsupported stores, and user isolation.
+- Reject unauthorised uploads, missing profiles, unsafe ingredients and unsupported stores. Verify that changing a synthetic profile changes the plan without code edits.
+- Sunday proposals cover the next Monday–Sunday. Verify Thursday approval and correction, the three daily deliveries, daylight saving, pause and recovery.
+- Toggle a checklist item twice and verify stock and spending stay unchanged. Confirm a receipt with substitutions, discounts and non-food items, then resend it and verify one purchase. Test unclear lines, incomplete totals and manual entry.
+- Like a recipe, then mark it Done twice via different messages. Verify one deduction for actual portions, separate leftovers and correct inventory after an edit. Check that the next plan respects depleted items and explicit feedback.
 - Nutrition conversions, tolerance boundaries, portions, and substitutions.
 - Pack rounding, multi-buy eligibility, expired offers, estimates, margin use, and infeasible budgets.
 - Meal repetition, cuisine variation, and cooking-time constraints.
 - Duplicate updates, retries, worker termination, stale plan versions, timezone changes, and daylight-saving transitions.
 - Invalid model output, fabricated product references, API outages, quota exhaustion, project recovery, and deletion.
 
-Before launch, complete a simulated seven-day experience locally, validate live BEA data coverage, and test scheduled delivery with a pilot Telegram account. All published plans must pass deterministic checks and identify uncertain prices or availability.
+Before launch, complete a seven-day test with synthetic fixtures locally, validate live BEA data coverage, and test scheduled delivery with a pilot Telegram account. All published plans must pass deterministic checks and identify uncertain prices or availability.
 
 Use one focused branch per implementation slice, run relevant checks, and commit intended changes regularly. Require current independent external approval before merging. Track implementation in Linear. No billing, automated ordering, household planning, or additional retailers in this MVP.
 
@@ -171,7 +202,7 @@ Use one focused branch per implementation slice, run relevant checks, and commit
 - CAR-168: 20 fixed synthetic cases; explicit quota-bounded live Gemini runner, offline deterministic scorers, reports with model/prompt/case IDs, timings and validator outcomes.
 - CAR-169: five representative weekly profiles, two runs each; every published output passes hard constraints; at least 80% of feasible runs publish, infeasible cases fail honestly.
 - Human 1–5 anchored review of clarity, likely appeal, flavour/texture variation and effort; each dimension averages at least 4. Automated scores do not prove taste.
-- No real user data in fixtures or reports. Ordinary CI never calls live integrations.
+- Include synthetic receipt extraction cases with expected line items, discounts, ambiguous quantities and totals. Check that uncertain results require review before any purchase is recorded. No real user data in fixtures or reports. Ordinary CI never calls live integrations.
 
 ## Environment configuration
 
