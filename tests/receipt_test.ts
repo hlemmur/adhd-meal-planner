@@ -1,0 +1,122 @@
+import {
+  purchaseReview,
+  readReceipt,
+  reviewReceipt,
+  typedReceipt,
+  type Upload,
+} from "../supabase/functions/_shared/receipt.ts";
+import { drain } from "../supabase/functions/telegram/worker.ts";
+Deno.test("manual entry and photo require confirmation, unreadable content never stages", async () => {
+  const pending = [];
+  const stage = () => {
+    pending.push(true);
+    return Promise.resolve("token");
+  };
+  const review = (upload: Upload, raw: string) =>
+    purchaseReview(
+      upload,
+      "2026-01-04",
+      {
+        version: 1,
+        checked: [],
+        catalog: [{ id: "rice", name: "Rice", unit: "g" }],
+        plan: {
+          cart: [],
+          cartOre: 0,
+          remainingOre: 5000,
+          spentOre: 0,
+          usesMargin: false,
+          start: "2026-01-05",
+          meals: [],
+        },
+      },
+      () => Promise.resolve(new Uint8Array([255, 216])),
+      () => Promise.resolve(raw),
+      stage,
+    );
+  const typed = await review({ text: "bought 500 g rice 25 SEK" }, "");
+  const photo = await review({ photo: [{ file_id: "sample" }] }, JSON.stringify(receipt));
+  const unclear = await review({ photo: [{ file_id: "sample" }] }, "?");
+  const unsupported = await review(
+    { photo: [{ file_id: "sample" }] },
+    JSON.stringify({ ...receipt, lines: [{ ...receipt.lines[0], unit: "ml" }, receipt.lines[1]] }),
+  );
+  if (unsupported.confirm) throw Error("wrong unit");
+  const oversized = await review(
+    { photo: [{ file_id: "sample", file_size: 21000000 }] },
+    "",
+  );
+  if (!oversized.text.includes("20 MB")) throw Error("size guidance");
+  if (
+    typed.confirm !== "purchase:token" || photo.confirm !== typed.confirm || unclear.confirm ||
+    pending.length !== 2
+  ) throw Error("review");
+  const seen: string[] = [];
+  await drain(
+    (name) => {
+      seen.push(name);
+      return Promise.resolve(
+        name === "claim_update"
+          ? { id: 1, lease: "test", view: "receipt", upload: {}, date: "2026-01-04" }
+          : true,
+      );
+    },
+    (body) => {
+      if (!JSON.stringify(body).includes("Confirm purchases")) throw Error("button");
+      return Promise.resolve();
+    },
+    undefined,
+    () => Promise.resolve(typed),
+  );
+  if (seen.join() !== "claim_update,save_review,finish_update") throw Error("retry handling");
+});
+const receipt = {
+  store: "ICA BEA",
+  date: "2026-01-04",
+  totalOre: 3500,
+  discountOre: 500,
+  rewardOre: 0,
+  lines: [
+    { name: "Rice", amount: 500, unit: "g", ore: 3000, kind: "planned", ingredient: "rice" },
+    { name: "Bag", ore: 1000, kind: "nonfood" },
+  ],
+};
+Deno.test("receipt reconciles discounts and excludes non-food from spending", () => {
+  const result = reviewReceipt(receipt, [{ id: "rice", name: "Rice", ore: 2800 }]);
+  if (result.foodOre !== 2500 || result.issues.length || result.lots.length !== 1) {
+    throw Error("wrong food total");
+  }
+  if (!reviewReceipt({ ...receipt, totalOre: 1 }, []).issues.length) {
+    throw Error("unbalanced receipt");
+  }
+  if (
+    !reviewReceipt({
+      ...receipt,
+      lines: [{ ...receipt.lines[0]!, amount: undefined }, receipt.lines[1]!],
+    }, []).issues.length
+  ) throw Error("unclear quantity");
+});
+Deno.test("typed purchases and equivalent file extractions have a stable identity", async () => {
+  const a = typedReceipt("bought 500 g rice 25 SEK", "2026-01-04");
+  const b = reviewReceipt({ ...a, store: "ICA Kvantum BEA Livsmedel" }, []);
+  if (b.foodOre !== 2500 || !b.key) throw Error("manual purchase");
+  const file = { file_id: "sample", mime_type: "application/pdf", file_size: 100 };
+  const parsed = await readReceipt(
+    file,
+    () => Promise.resolve(new TextEncoder().encode("%PDF-1.7")),
+    () => Promise.resolve(JSON.stringify(a)),
+  );
+  if (reviewReceipt(parsed, []).key !== b.key) throw Error("resend");
+  for (const change of [{ file_size: 21000000 }, { mime_type: "text/plain" }]) {
+    try {
+      await readReceipt(
+        { ...file, ...change },
+        () => Promise.resolve(new Uint8Array()),
+        () => Promise.resolve("{}"),
+      );
+    } catch {
+      continue;
+    }
+    throw Error("unsafe input");
+  }
+});
