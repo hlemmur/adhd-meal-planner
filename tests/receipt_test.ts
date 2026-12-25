@@ -6,6 +6,52 @@ import {
   type Upload,
 } from "../supabase/functions/_shared/receipt.ts";
 import { drain } from "../supabase/functions/telegram/worker.ts";
+Deno.test("two-page BEA PDF and matching Telegram JPEG pass the upload boundary", async () => {
+  const parsed = {
+    store: "ICA Kvantum BEA Livsmedel",
+    date: "2026-01-04",
+    totalOre: 6100,
+    discountOre: 500,
+    rewardOre: 200,
+    lines: [
+      { name: "Rice", amount: 1000, unit: "g", ore: 4000, kind: "planned", ingredient: "rice" },
+      {
+        name: "Tomatoes",
+        amount: 500,
+        unit: "g",
+        ore: 2000,
+        kind: "substitution",
+        ingredient: "tomato",
+      },
+      { name: "Lime", ore: 500, kind: "extra", ingredient: "lime" },
+      { name: "Bag", ore: 300, kind: "nonfood" },
+    ],
+  };
+  for (
+    const [suffix, mime] of [["pdf", "application/pdf"], [
+      "jpg",
+      "image/jpeg",
+    ]] as const
+  ) {
+    const bytes = await Deno.readFile(
+      new URL("./fixtures/receipts/bea." + suffix, import.meta.url),
+    );
+    const file = { file_id: "sample", mime_type: mime, file_size: bytes.length };
+    const result = await readReceipt(file, () => Promise.resolve(bytes), (data, type) => {
+      if (data !== bytes || type !== mime) throw Error("upload changed");
+      return Promise.resolve(JSON.stringify(parsed));
+    });
+    const review = reviewReceipt(result, []);
+    if (review.foodOre !== 5800 || review.issues.join() !== "Check Lime") {
+      throw Error("missing quantity review");
+    }
+    const corrected = reviewReceipt({
+      ...result,
+      lines: result.lines.map((l) => l.name === "Lime" ? { ...l, amount: 60, unit: "g" } : l),
+    }, []);
+    if (corrected.issues.length || corrected.lots.length !== 3) throw Error("incorrect purchase");
+  }
+});
 Deno.test("manual entry and photo require confirmation, unreadable content never stages", async () => {
   const pending = [];
   const stage = () => {
