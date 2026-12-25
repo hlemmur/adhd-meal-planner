@@ -155,7 +155,10 @@ Deno.test("a repeated consecutive protein group is repaired instead of published
     [],
     ["grain"],
   );
-  if (result.status !== "ready" || calls !== 2) throw Error("protein repeat accepted");
+  if (result.status !== "ready" || calls !== 1) throw Error("protein repeat accepted");
+  if (result.meals.some((meal) => meal.ingredients.every((item) => item.id !== "bean"))) {
+    throw Error("protein main not repaired");
+  }
 });
 Deno.test("a repeated breakfast protein main is repaired by promoting another ingredient", async () => {
   const mixedCatalog = [
@@ -186,6 +189,33 @@ Deno.test("a repeated breakfast protein main is repaired by promoting another in
     ["dairy"],
   );
   if (result.status !== "ready" || calls !== 1) throw Error("protein main not repaired");
+  const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
+  const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  if (main.id !== "grain") throw Error("dairy remained breakfast main");
+});
+Deno.test("a dairy-only breakfast gains a non-dairy main from the catalog", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+  ];
+  const dairyOnly = day.map((meal) => ({
+    ...meal,
+    ingredients: [{ id: "milk", amount: Number(meal.ingredients[0]?.amount) }],
+  }));
+  let calls = 0;
+  const result = await generateDay(
+    profile,
+    mixedCatalog,
+    () => {
+      calls++;
+      return Promise.resolve(JSON.stringify(dairyOnly));
+    },
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy"],
+  );
+  if (result.status !== "ready" || calls !== 1) throw Error("catalog main not added");
   const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
   const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
   if (main.id !== "grain") throw Error("dairy remained breakfast main");

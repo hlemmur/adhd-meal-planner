@@ -113,8 +113,21 @@ function repairProteinMains(input: unknown, catalog: Ingredient[], previous: str
       const group = catalog.find((item) => item.id === entry.id)?.proteinGroup;
       return entry.id !== main.id && group && !previous.includes(group);
     }) ?? recipe.ingredients.find((entry) => entry.id !== main.id);
-    if (!alternative) continue;
-    alternative.amount = Math.max(alternative.amount, main.amount + 1);
+    if (alternative) {
+      alternative.amount = Math.max(alternative.amount, main.amount + 1);
+      continue;
+    }
+    const added = catalog.find((item) =>
+      item.proteinGroup && !previous.includes(item.proteinGroup) &&
+      !recipe.ingredients.some((entry) =>
+        entry.id === item.id
+      ) &&
+      (recipe.meal !== "breakfast" || item.proteinGroup === "grain")
+    ) ?? catalog.find((item) =>
+      item.proteinGroup && !previous.includes(item.proteinGroup) &&
+      !recipe.ingredients.some((entry) => entry.id === item.id)
+    );
+    if (added) recipe.ingredients.push({ id: added.id, amount: main.amount + 1 });
   }
   return recipes;
 }
