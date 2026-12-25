@@ -79,10 +79,13 @@ Run `tests/bea.sql` on a migrated local stack to verify duplicate imports.
 
 After applying the migration, set the private numeric Telegram user ID in
 `PILOT_CHAT_ID` in the operator's ignored `.env` and the function secrets.
-Create an ignored `.pilot.json` using the [profile schema](supabase/functions/_shared/profile.ts).
-Use the [synthetic example](tests/profile_test.ts) as a guide. Run
+Copy `.pilot.json.example` to ignored `.pilot.json` and replace the synthetic values
+with the private pilot profile. The schema is in [profile.ts](supabase/functions/_shared/profile.ts). Run
 `npm run pilot:provision` with the correct project URL and server key. Repeat to
 update the profile. A different chat cannot replace an existing pilot.
+Copy `.catalog.json.example` to ignored `.catalog.json` and replace the synthetic
+rows with verified nutrition records and BEA pack prices. Run `npm run catalog:import`
+before the first Sunday proposal.
 
 Point Telegram at `/functions/v1/telegram` with the configured webhook secret.
 Invoke `/functions/v1/telegram-worker` by POST with the separate

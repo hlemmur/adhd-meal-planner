@@ -1,0 +1,22 @@
+{
+  "store": "BEA",
+  "exclusions": [],
+  "preferences": ["swedish"],
+  "equipment": ["stove", "oven"],
+  "cookingMinutes": 25,
+  "budgetSek": 800,
+  "timezone": "Europe/Stockholm",
+  "schedule": {
+    "sunday": "10:00",
+    "thursday": "11:00",
+    "morning": "09:00",
+    "lunch": "13:00",
+    "dinner": "19:00"
+  },
+  "targets": {
+    "kcal": 2000,
+    "protein": 100,
+    "fat": 67,
+    "carbs": 250
+  }
+}
