@@ -18,6 +18,7 @@
     "local:stop": "supabase stop",
     "local:serve": "supabase functions serve health",
     "smoke:bea": "deno run --allow-net=www.ica.se scripts/bea-smoke.ts",
+    "smoke:nutrition": "deno run --allow-net=dataportal.livsmedelsverket.se scripts/nutrition-smoke.ts",
     "bea:import": "deno run --env-file=.env --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY --allow-read=.bea.json --allow-net scripts/bea-import.ts",
     "smoke:local": "deno run --allow-net=127.0.0.1:54321 scripts/smoke-local.ts"
   },
