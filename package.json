@@ -10,7 +10,7 @@
     "format": "deno fmt",
     "format:check": "deno fmt --check",
     "lint": "deno lint",
-    "typecheck": "deno check supabase/functions/*/index.ts scripts/*.ts tests/*.ts",
+    "typecheck": "deno check supabase/functions/*/index.ts scripts/*.ts tests/*.ts evals/*.ts",
     "pilot:provision": "deno run --env-file=.env --allow-env=PILOT_CHAT_ID,SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY --allow-read=.pilot.json --allow-net scripts/provision.ts",
     "test": "deno test --allow-read=tests/fixtures/receipts tests/",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
@@ -23,7 +23,9 @@
     "smoke:nutrition": "deno run --allow-net=dataportal.livsmedelsverket.se scripts/nutrition-smoke.ts",
     "smoke:day": "deno run --env-file=.env --allow-env --allow-net=generativelanguage.googleapis.com,dataportal.livsmedelsverket.se scripts/day-smoke.ts",
     "bea:import": "deno run --env-file=.env --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY --allow-read=.bea.json --allow-net scripts/bea-import.ts",
-    "smoke:local": "deno run --allow-net=127.0.0.1:54321 scripts/smoke-local.ts"
+    "smoke:local": "deno run --allow-net=127.0.0.1:54321 scripts/smoke-local.ts",
+    "eval": "deno run --allow-read=evals --allow-write=evals/results scripts/eval.ts",
+    "eval:live": "deno run --env-file=.env --allow-env --allow-read=evals --allow-write=evals/results --allow-net=generativelanguage.googleapis.com scripts/eval.ts --live"
   },
   "devDependencies": {
     "deno": "2.9.6",
