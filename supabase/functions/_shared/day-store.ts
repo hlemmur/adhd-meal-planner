@@ -7,12 +7,20 @@ export async function planDay(
   profile: Profile,
   catalog: Ingredient[],
   generate: MealGenerator,
+  used: string[] = [],
 ) {
   const key = { p_chat: chat, p_run: run };
   const previous = await rpc("load_day", key) as (Progress & { revision: number }) | null;
   let revision = previous?.revision ?? 0;
-  return generateDay(profile, catalog, generate, async (state) => {
-    await rpc("save_day", { ...key, p_state: state, p_revision: revision });
-    revision++;
-  }, previous ?? undefined);
+  return generateDay(
+    profile,
+    catalog,
+    generate,
+    async (state) => {
+      await rpc("save_day", { ...key, p_state: state, p_revision: revision });
+      revision++;
+    },
+    previous ?? undefined,
+    used,
+  );
 }
