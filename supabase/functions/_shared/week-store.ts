@@ -19,7 +19,14 @@ export async function planFromInventory(
   if ((await rpc("week_stock", key)).revision !== snapshot.revision) {
     throw Error("Inventory changed. Replan with the latest stock.");
   }
-  return result;
+  if (result.status !== "ready") return result;
+  const version = await rpc("propose_week", {
+    p_chat: chat,
+    p_plan: result.plan,
+    p_catalog: input.catalog,
+    p_revision: snapshot.revision,
+  });
+  return { ...result, version };
 }
 
 export function planStoredWeek(

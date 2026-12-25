@@ -24,6 +24,7 @@ export type WeekInput = {
   context: ShoppingContext;
   spentOre: number;
   history?: Meal[];
+  start?: string;
 };
 type DayResult = { status: "ready"; meals: unknown } | { status: "deferred" } | {
   status: "failed";
@@ -152,12 +153,12 @@ function variety(meals: Meal[][], catalog: Product[]) {
   }
 }
 export function planWeek(
-  { profile, days, catalog, stock, context, spentOre, history = [] }: WeekInput,
+  { profile, days, catalog, stock, context, spentOre, history = [], start: weekStart }: WeekInput,
 ) {
   if (days.length !== 7 || !Number.isSafeInteger(spentOre) || spentOre < 0) {
     throw Error("Invalid week or spending");
   }
-  const start = weekForPurchase(context.shoppingDate);
+  const start = weekStart ?? weekForPurchase(context.shoppingDate);
   const meals = days.map((day) => validateDay(day, profile, catalog));
   variety(meals, catalog);
   const recent = new Set(history.map(signature));
