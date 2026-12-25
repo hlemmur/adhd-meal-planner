@@ -5,8 +5,26 @@ targets ICA Kvantum BEA, fresh varied meals, calculated maintenance nutrition an
 a grocery cart aiming at 80% of a strict weekly maximum.
 
 **Current state:** RCD-152 provides private Telegram ingress, queued replies and
-profile lifecycle commands. RCD-156 adds BEA price observations. Nutrition planning, scheduling and model integrations are later tasks. There is
+profile lifecycle commands. RCD-156 adds BEA price observations. RCD-159 supplies
+nutrition targets and ingredient calculations. Scheduling and model integrations are later tasks. There is
 no runtime mock mode and no fabricated live data.
+
+## Nutrition inputs
+
+Use explicit daily targets when available. Otherwise the Mifflin–St Jeor estimate
+uses weight in kg, height in cm, age in years and the profile's activity factor.
+Suggested planning factors are 1.2 for sedentary, 1.375 for light, 1.55 for moderate,
+1.725 for very active and 1.9 for exceptionally active routines. These are rough
+estimates. The default split is 20% protein, 30% fat and 50% carbohydrate.
+Meal allocations are fractions of the day and must sum to one including snacks.
+
+Run `npm run smoke:nutrition` to verify versioned records for oil and two rice
+preparations. Source: [Livsmedelsverkets Livsmedelsdatabas](https://www.livsmedelsverket.se/en/about-us/open-data/food-composition-data/),
+version date recorded on each food. Use an exact product label for the selected
+EAN when available. Otherwise match the database number and Swedish name.
+Quantities use edible weight. For volume conversions provide grams per ml.
+For raw-to-cooked conversion provide the documented cooked weight divided by
+raw weight. Missing conversions or conflicting records stop calculation.
 
 ## BEA price evidence
 
