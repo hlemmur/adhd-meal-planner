@@ -1,0 +1,189 @@
+import {
+  chooseWeek,
+  generateWeek,
+  planWeek,
+  type Stock,
+  weekForPurchase,
+} from "../supabase/functions/_shared/week.ts";
+import { verifiedPack } from "../supabase/functions/_shared/bea.ts";
+import type { Profile } from "../supabase/functions/_shared/profile.ts";
+const profile: Profile = {
+  store: "BEA",
+  exclusions: [],
+  preferences: [],
+  equipment: ["stove"],
+  cookingMinutes: 20,
+  budgetSek: 150,
+  timezone: "UTC",
+  schedule: {
+    sunday: "10:00",
+    thursday: "11:00",
+    morning: "09:00",
+    lunch: "13:00",
+    dinner: "19:00",
+  },
+  targets: { kcal: 2000, protein: 100, carbs: 250, fat: 60 },
+};
+const date = "2026-01-04";
+const context = {
+  now: date + "T10:00:00Z",
+  shoppingDate: date,
+  channel: "store" as const,
+  member: false,
+  selfScan: false,
+};
+const catalog = Array.from({ length: 7 }, (_, i) => {
+  const id = "food" + i;
+  const pack = verifiedPack({
+    ean: "1234567" + i,
+    name: id,
+    brand: "Test",
+    category: "pantry",
+    packSize: 500,
+    unit: "g",
+    channel: "store",
+    regularOre: 1000,
+    observedAt: context.now,
+    source: "https://www.ica.se/produkt/example/",
+    evidence: "fixture",
+  });
+  return {
+    id,
+    name: id,
+    source: "label" as const,
+    version: "test",
+    url: "https://example.invalid",
+    basis: "raw" as const,
+    unit: "g" as const,
+    per100: { kcal: 200, protein: 10, carbs: 25, fat: 6 },
+    tags: [],
+    pack,
+    proteinGroup: id,
+  };
+});
+const days = Array.from(
+  { length: 7 },
+  (_, i) =>
+    ["breakfast", "lunch", "dinner"].map((meal, j) => ({
+      meal,
+      title: meal + i,
+      cuisine: "style" + (i % 4),
+      ingredients: [{ id: "food" + ((i + 2 * j) % 7), amount: [250, 350, 400][j]! * 0.9 }, {
+        id: "food" + ((i + 2 * j + j + 1) % 7),
+        amount: [250, 350, 400][j]! * 0.1,
+      }],
+      equipment: ["stove"],
+      steps: [{ text: "Prepare", minutes: 3, heat: "off" }, {
+        text: "Cook",
+        minutes: 10,
+        heat: "medium",
+      }, { text: "Serve", minutes: 1, heat: "off" }],
+    })),
+);
+const stock: Stock[] = [{
+  id: "lot",
+  ingredient: "food0",
+  amount: 600,
+  unit: "g",
+  location: "pantry",
+  confidence: "confirmed",
+  opened: false,
+  priority: 1,
+}];
+const input = { profile, days, catalog, stock, context, spentOre: 1000 };
+Deno.test("prefer fresh dishes over recent repeats and report limited cuisine variety", () => {
+  const recent = planWeek(input).meals.flat();
+  const same = planWeek({ ...input, history: recent });
+  if (same.recentRepeats !== 21) throw Error("history");
+  const limited = days.map((day) => day.map((m) => ({ ...m, cuisine: "single" })));
+  if (!planWeek({ ...input, days: limited }).varietyLimited) throw Error("missing warning");
+});
+Deno.test("resume a week from completed days and defer on quota limits", async () => {
+  const generated: number[] = [];
+  const result = await generateWeek(input, (index, context) => {
+    generated.push(index);
+    if (index > 0 && !context.includes("breakfast0")) throw Error("missing meal history");
+    return Promise.resolve({ status: "ready", meals: days[index]! });
+  }, days.slice(0, 3));
+  if (result.status !== "ready" || generated.join() !== "3,4,5,6,0,1,2,3,4,5,6,0,1,2,3,4,5,6") {
+    throw Error("resume and budget alternatives");
+  }
+  const deferred = await generateWeek(input, () => Promise.resolve({ status: "deferred" }));
+  if (deferred.status !== "deferred") throw Error("quota");
+});
+Deno.test("weekly generation stops once a cheaper valid alternative fits the target", async () => {
+  const cheaper = structuredClone(days);
+  for (const meal of cheaper.flat()) for (const item of meal.ingredients) item.amount *= .9;
+  const result = await generateWeek(
+    { ...input, profile: { ...profile, budgetSek: 175 }, stock: [{ ...stock[0]!, amount: 450 }] },
+    (index, _, attempt) =>
+      Promise.resolve({ status: "ready", meals: (attempt === 0 ? days : cheaper)[index]! }),
+  );
+  if (result.status !== "ready" || result.plan.cartOre !== 13000 || result.plan.usesMargin) {
+    throw Error("budget target");
+  }
+});
+Deno.test("prefer feasible lower-cost alternatives and reserve cooked leftovers only once", () => {
+  const enough = catalog.map((p, i) => ({
+    ...stock[0]!,
+    id: "lot" + i,
+    ingredient: p.id,
+    amount: 1100,
+    leftover: true,
+    expires: "2026-01-11",
+  }));
+  const best = chooseWeek({ ...input, stock: enough }, [days]);
+  if (best.cart.length || best.usesMargin) throw Error("unnecessary purchase");
+  const cheaper = structuredClone(days);
+  for (const meal of cheaper.flat()) for (const item of meal.ingredients) item.amount *= .9;
+  const choice = chooseWeek({ ...input, stock: [{ ...stock[0]!, amount: 450 }] }, [days, cheaper]);
+  if (choice.cartOre !== 13000) throw Error("did not compare alternatives");
+});
+Deno.test("reject renamed duplicates, adjacent main ingredients and consecutive protein groups", () => {
+  const duplicate = structuredClone(days);
+  duplicate[0]![2] = {
+    ...duplicate[0]![0]!,
+    meal: "dinner",
+    title: "Different name",
+    ingredients: duplicate[0]![0]!.ingredients.map((i) => ({ ...i, amount: i.amount * 1.6 })),
+  };
+  for (const candidate of [duplicate, days]) {
+    const products = candidate === days
+      ? catalog.map((i) => ({ ...i, proteinGroup: "same" }))
+      : catalog;
+    try {
+      planWeek({ ...input, days: candidate, catalog: products });
+    } catch {
+      continue;
+    }
+    throw Error("repeat accepted");
+  }
+});
+Deno.test("unsafe and uncertain lots do not count, and spending has a hard ceiling", () => {
+  const unusable = [{ ...stock[0]!, unsafe: true }, { ...stock[0]!, id: "old", expires: date }, {
+    ...stock[0]!,
+    id: "uncertain",
+    confidence: "estimated" as const,
+  }];
+  if (planWeek({ ...input, stock: unusable }).cartOre !== 14000) throw Error("unusable stock");
+  try {
+    planWeek({ ...input, spentOre: 2001 });
+  } catch {
+    return;
+  }
+  throw Error("budget exceeded");
+});
+Deno.test("reserve each lot once and charge full packs against the upcoming week", () => {
+  const plan = planWeek({ profile, days, catalog, stock, context, spentOre: 1000 });
+  if (
+    plan.start !== "2026-01-05" || weekForPurchase(date) !== plan.start ||
+    weekForPurchase("2026-01-08") !== plan.start
+  ) throw Error("week");
+  if (plan.reservations.reduce((n, r) => n + r.amount, 0) !== 600 || stock[0]!.amount !== 600) {
+    throw Error("stock");
+  }
+  if (
+    plan.cart.find((c) => c.id === "food0")?.packs !== 1 || plan.cartOre !== 13000 ||
+    !plan.usesMargin
+  ) throw Error("cart");
+});
