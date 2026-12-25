@@ -44,4 +44,3 @@ begin
   where update_id=j.update_id returning * into j;
   return answer || jsonb_build_object('id',j.update_id,'lease',j.lease);
 end $$;
-
