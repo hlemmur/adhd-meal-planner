@@ -43,6 +43,8 @@ export async function drain(
           ? "Separate purchase"
           : job.confirm.startsWith("reconcile:")
           ? "Add remaining items"
+          : job.confirm.startsWith("correct:")
+          ? "Correct"
           : "Confirm deletion",
         callback_data: job.confirm,
       }]],

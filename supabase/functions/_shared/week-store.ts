@@ -11,8 +11,10 @@ export async function planFromInventory(
 ) {
   const key = { p_chat: chat, p_start: weekForPurchase(input.context.shoppingDate) };
   const snapshot = await rpc("week_stock", key);
+  const history = await rpc("meal_history", key);
   const result = await planStoredWeek(chat, run + ":" + snapshot.revision, {
     ...input,
+    ...history,
     stock: snapshot.stock,
     spentOre: snapshot.spentOre,
   }, generate);

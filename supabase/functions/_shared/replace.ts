@@ -12,6 +12,13 @@ export async function replaceMeal(chat: number, state: State, action: string) {
   if (!original) return [{ text: "Open /week to choose a current meal." }];
   const snapshot = await rpc("week_stock", { p_chat: chat, p_start: state.plan.start });
   const profile = await rpc("pilot_profile", { p_chat: chat }) as Profile;
+  const history = await rpc("meal_history", { p_chat: chat, p_start: state.plan.start });
+  const easy = action.startsWith("easy:");
+  if (snapshot.spentOre > profile.budgetSek * 100) {
+    return [{
+      text: "Food spending is over budget. Check /inventory before planning more purchases.",
+    }];
+  }
   const catalog = state.catalog as Product[];
   const generate = geminiGenerator(
     Deno.env.get("GEMINI_API_KEY") ?? "",
@@ -27,6 +34,10 @@ export async function replaceMeal(chat: number, state: State, action: string) {
         JSON.stringify({
           request: JSON.parse(prompt),
           replace: original,
+          feedback: history.feedback,
+          simpler: easy
+            ? "Use fewer steps and less active cooking time than the original."
+            : undefined,
           avoid: state.plan.meals.flat().map((m) => m.title),
         }),
       ),
@@ -35,7 +46,10 @@ export async function replaceMeal(chat: number, state: State, action: string) {
     return [{ text: "I couldn't find a replacement. Your plan is still available in /week." }];
   }
   const candidate = result.meals[index];
-  if (!candidate || candidate.title === original.title) {
+  if (
+    !candidate || candidate.title === original.title ||
+    easy && candidate.minutes >= original.minutes
+  ) {
     return [{ text: "Try a different meal or keep your current plan." }];
   }
   const days = structuredClone(state.plan.meals);
@@ -43,7 +57,9 @@ export async function replaceMeal(chat: number, state: State, action: string) {
   const now = new Date().toISOString();
   const context: ShoppingContext = {
     now,
-    shoppingDate: now.slice(0, 10),
+    shoppingDate: new Intl.DateTimeFormat("sv-SE", { timeZone: profile.timezone }).format(
+      new Date(now),
+    ),
     channel: "store",
     member: false,
     selfScan: false,
@@ -51,6 +67,7 @@ export async function replaceMeal(chat: number, state: State, action: string) {
   let plan;
   try {
     plan = planWeek({
+      ...history,
       start: state.plan.start,
       profile,
       days,

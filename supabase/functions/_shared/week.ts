@@ -24,6 +24,8 @@ export type WeekInput = {
   context: ShoppingContext;
   spentOre: number;
   history?: Meal[];
+  feedback?: { title: string; comment: string | null; liked: boolean }[];
+  completed?: { date: string; meal: string }[];
   start?: string;
 };
 type DayResult = { status: "ready"; meals: unknown } | { status: "deferred" } | {
@@ -49,6 +51,7 @@ export async function generateWeek(
             return { title: r.title, ingredients: r.ingredients, cuisine: r.cuisine };
           }),
           remainingDays: 7 - days.length,
+          feedback: input.feedback,
           prioritise: input.stock.filter((s) =>
             s.confidence === "confirmed" && !s.unsafe && s.amount > 0
           ).map((s) => ({
@@ -153,7 +156,17 @@ function variety(meals: Meal[][], catalog: Product[]) {
   }
 }
 export function planWeek(
-  { profile, days, catalog, stock, context, spentOre, history = [], start: weekStart }: WeekInput,
+  {
+    profile,
+    days,
+    catalog,
+    stock,
+    context,
+    spentOre,
+    history = [],
+    completed = [],
+    start: weekStart,
+  }: WeekInput,
 ) {
   if (days.length !== 7 || !Number.isSafeInteger(spentOre) || spentOre < 0) {
     throw Error("Invalid week or spending");
@@ -174,6 +187,7 @@ export function planWeek(
   for (const [index, day] of meals.entries()) {
     const date = datePlus(start, index);
     for (const meal of day) {
+      if (completed.some((c) => c.date === date && c.meal === meal.meal)) continue;
       for (const item of meal.ingredients) {
         let needed = item.amount;
         const product = catalog.find((p) => p.id === item.id)!;

@@ -40,6 +40,11 @@ Deno.test("long recipes keep the action on the last message and allow a specific
     plan: { ...plan, meals: [[{ ...plan.meals[0]![0]!, title: "A".repeat(4200) }]] },
   };
   const messages = render(large, "today");
+  const rows = messages.at(-1)?.reply_markup?.inline_keyboard;
+  if (
+    rows?.[0]?.map((b) => b.callback_data).join() !== "like:0:0:3,done:0:0:3" ||
+    rows[1]?.map((b) => b.text).join() !== "Start,Snooze,Swap,Skip"
+  ) throw Error("meal actions");
   if (messages.some((m) => m.text!.length > 4096) || !messages.at(-1)?.reply_markup) {
     throw Error("split");
   }

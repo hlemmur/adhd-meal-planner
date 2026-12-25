@@ -4,7 +4,7 @@ do $$
 declare
   a bigint;
   b bigint;
-  plan jsonb := '{"start":"2026-01-05","cart":[{"id":"rice"}],"meals":[[{"meal":"breakfast"}]]}';
+  plan jsonb := jsonb_build_object('start',date_trunc('week',now() at time zone 'UTC')::date+7,'cart','[{"id":"rice"}]'::jsonb,'meals','[[{"meal":"breakfast"}]]'::jsonb);
 begin
   perform public.provision_pilot(101,'{"store":"BEA","timezone":"UTC"}');
   a:=public.propose_week(101,plan,'[]',0);
@@ -22,6 +22,6 @@ begin
   if (public.week_action(101,'/week')->'state'->>'version')::bigint<>a then raise exception 'replaced early'; end if;
   perform public.propose_week(101,plan,'[]',0);
   if public.week_action(101,'accept:'||b)->>'text' is distinct from 'This plan has changed. Open /week.' then raise exception 'stale'; end if;
-  if (public.week_stock(101,'2026-01-05')->>'revision')::int<>0 then raise exception 'stock changed'; end if;
+  if (public.week_stock(101,(plan->>'start')::date)->>'revision')::int<>0 then raise exception 'stock changed'; end if;
 end $$;
 rollback;
