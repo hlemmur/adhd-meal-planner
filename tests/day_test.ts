@@ -250,6 +250,49 @@ Deno.test("a blocked grain breakfast uses the highest-protein unused catalog gro
   const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
   if (main.id !== "chicken") throw Error("unused protein group not used");
 });
+Deno.test("portion repair keeps an unused protein main after scaling", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+    { ...catalog[0]!, id: "chicken", name: "Chicken", proteinGroup: "poultry" },
+  ];
+  const dairyMain = day.map((meal) => {
+    const amount = Number(meal.ingredients[0]?.amount);
+    return {
+      ...meal,
+      ingredients: meal.meal === "breakfast"
+        ? [
+          { id: "grain", amount: amount * 0.4 },
+          { id: "milk", amount: amount * 0.6 },
+        ]
+        : [{ id: "grain", amount }],
+    };
+  });
+  const result = await generateDay(
+    profile,
+    mixedCatalog,
+    () => Promise.resolve(JSON.stringify(dairyMain)),
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy"],
+  );
+  if (result.status !== "ready") throw Error("scaled protein main lost");
+  const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
+  const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  if (main.id === "milk") throw Error("dairy remained breakfast main");
+});
+Deno.test("overlong cooking steps are repaired without another model call", async () => {
+  const slow = structuredClone(day);
+  slow[0]!.steps[1]!.minutes = 30;
+  let calls = 0;
+  const result = await generateDay(profile, catalog, () => {
+    calls++;
+    return Promise.resolve(JSON.stringify(slow));
+  }, () => Promise.resolve());
+  if (result.status !== "ready" || calls !== 1) throw Error("cooking time not repaired");
+  validateDay(result.meals, profile, catalog);
+});
 Deno.test("out-of-tolerance portions are repaired without another model call", async () => {
   const over = structuredClone(day);
   over[0]!.ingredients[0]!.amount = 300;
