@@ -1,4 +1,5 @@
 import { generateDay, validateDay } from "../supabase/functions/_shared/day.ts";
+import { plannerThinkingLevel } from "../supabase/functions/_shared/gemini-config.ts";
 import type { Profile } from "../supabase/functions/_shared/profile.ts";
 const profile: Profile = {
   store: "BEA",
@@ -96,6 +97,13 @@ Deno.test("repair is bounded and quota exhaustion defers without another request
     () => Promise.resolve(),
   );
   if (deferred.status !== "deferred") throw Error("quota");
+});
+Deno.test("planner Gemini calls use low thinking for free-tier latency", async () => {
+  if (plannerThinkingLevel !== "LOW") throw Error("thinking level");
+  const source = await Deno.readTextFile("supabase/functions/_shared/gemini.ts");
+  if (!source.includes("thinkingLevel: ThinkingLevel[plannerThinkingLevel]")) {
+    throw Error("gemini thinking config");
+  }
 });
 Deno.test("a deadline error retries within the attempt budget", async () => {
   let calls = 0;
