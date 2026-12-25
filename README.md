@@ -7,7 +7,8 @@ a grocery cart aiming at 80% of a strict weekly maximum.
 **Current state:** RCD-152 provides private Telegram ingress, queued replies and
 profile lifecycle commands. RCD-156 adds BEA price observations. RCD-159 supplies
 nutrition targets and ingredient calculations. RCD-165 adds timezone-aware
-scheduled delivery, inventory review and `/inventory`. There is no runtime mock
+scheduled delivery, inventory review and `/inventory`. RCD-168 adds offline eval
+scoring and an explicit quota-bounded live runner. There is no runtime mock
 mode and no fabricated live data.
 
 ## Single-day planning
@@ -122,6 +123,8 @@ npm run config:check -- health
 
 `check` runs formatting, lint, TypeScript checking and deterministic tests. It
 requires neither external credentials, Docker nor integration network access.
+Run `npm run eval` for the offline fixture suite. Run `npm run eval:live` only
+with a pinned free-quota Flash model; missing credentials or quota is a non-pass.
 Tests use fixtures/mock boundaries only where necessary. Deno tests have no
 network, environment or filesystem permissions by default.
 
@@ -191,8 +194,8 @@ verification or proof of integration readiness.
 | `SUPABASE_ACCESS_TOKEN`     | Hosted CLI authentication only             | Secret from Supabase account access-token settings                            |
 | `SUPABASE_DB_PASSWORD`      | Hosted DB operations if required           | Secret project database password                                              |
 | `DATABASE_URL`              | Direct SQL / export / restore tooling only | Secret connection string from project Connect settings                        |
-| `EVAL_MAX_MODEL_CALLS`      | Future explicit live eval runner           | Non-secret suggested bound 20; enforced by CAR-168                            |
-| `EVAL_CONCURRENCY`          | Future explicit live eval runner           | Non-secret suggested bound 1; enforced by CAR-168                             |
+| `EVAL_MAX_MODEL_CALLS`      | Explicit live eval runner                  | Non-secret bound; ordinary CI never calls the model                           |
+| `EVAL_CONCURRENCY`          | Explicit live eval runner                  | Non-secret bound 1 unless raised for a live run                               |
 
 Available validator operations: `health`, `webhook`, `webhook-registration`,
 `planning`, `scheduler`, `eval`, `deploy`, `backup`. Optional deployment/database

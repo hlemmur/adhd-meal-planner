@@ -1,0 +1,34 @@
+import { runEval } from "../evals/score.ts";
+import { validateConfiguration } from "../supabase/functions/_shared/config.ts";
+
+const live = Deno.args.includes("--live");
+const env = live ? Deno.env.toObject() : {};
+if (live) {
+  const issues = validateConfiguration("eval", env);
+  if (issues.length) {
+    console.log(JSON.stringify({ pass: false, reason: issues.join(", ") }));
+    Deno.exit(1);
+  }
+  const max = Number(env.EVAL_MAX_MODEL_CALLS ?? "40");
+  const concurrency = Number(env.EVAL_CONCURRENCY ?? "1");
+  if (!Number.isInteger(max) || max < 1 || !Number.isInteger(concurrency) || concurrency < 1) {
+    console.log(JSON.stringify({ pass: false, reason: "Invalid eval bounds" }));
+    Deno.exit(1);
+  }
+}
+const report = runEval({ live, env });
+if (live && !report.reason) {
+  const liveRows = await (await import("./eval-live.ts")).runLiveEval(env);
+  report.days = liveRows.days;
+  report.weeks = liveRows.weeks;
+  report.pass = [...liveRows.days, ...liveRows.weeks, ...report.receipts].every((row) =>
+    row.outcome === "pass"
+  );
+}
+await Deno.mkdir("evals/results", { recursive: true });
+await Deno.writeTextFile(
+  "evals/results/latest.json",
+  JSON.stringify(report, null, 2),
+);
+console.log(report.pass ? "Eval pass" : "Eval non-pass");
+if (!report.pass) Deno.exit(1);
