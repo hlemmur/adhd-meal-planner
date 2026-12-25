@@ -1,6 +1,7 @@
 node_modules/
 .pilot.json
 .bea.json
+.catalog.json
 .env
 .env.*
 **/.env

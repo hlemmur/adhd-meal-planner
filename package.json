@@ -23,6 +23,7 @@
     "smoke:nutrition": "deno run --allow-net=dataportal.livsmedelsverket.se scripts/nutrition-smoke.ts",
     "smoke:day": "deno run --env-file=.env --allow-env --allow-net=generativelanguage.googleapis.com,dataportal.livsmedelsverket.se scripts/day-smoke.ts",
     "bea:import": "deno run --env-file=.env --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY --allow-read=.bea.json --allow-net scripts/bea-import.ts",
+    "catalog:import": "deno run --env-file=.env --allow-env=PILOT_CHAT_ID,SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY --allow-read=.catalog.json --allow-net scripts/catalog-import.ts",
     "smoke:local": "deno run --allow-net=127.0.0.1:54321 scripts/smoke-local.ts",
     "deploy:hosted": "deno run --allow-env --env-file=.env scripts/deploy.ts --hosted",
     "backup": "deno run --allow-env --env-file=.env --allow-run=pg_dump --allow-write=backups scripts/backup.ts",
