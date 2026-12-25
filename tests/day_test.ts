@@ -116,8 +116,11 @@ Deno.test("a repeated dish signature is repaired instead of published", async ()
   const result = await generateDay(
     profile,
     variedCatalog,
-    () => {
+    (prompt) => {
       calls++;
+      if (!prompt.includes("avoidDishSignatures") || !prompt.includes("grain")) {
+        throw Error("missing used signatures");
+      }
       return Promise.resolve(JSON.stringify(calls === 1 ? day : varied));
     },
     () => Promise.resolve(),

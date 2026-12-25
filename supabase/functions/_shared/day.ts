@@ -123,6 +123,7 @@ export async function generateDay(
     preferences: profile.preferences,
     exclusions: profile.exclusions,
     minutes: profile.cookingMinutes,
+    avoidDishSignatures: used,
   };
   let reason = previous.reason;
   for (let attempt = previous.attempt + 1; attempt <= 3; attempt++) {
