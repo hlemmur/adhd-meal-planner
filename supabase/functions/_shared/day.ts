@@ -1,0 +1,138 @@
+import { type NutritionRecord, nutritionTargets, portion } from "./nutrition.ts";
+import type { Macros, Profile } from "./profile.ts";
+export type Ingredient = NutritionRecord & { tags: string[] };
+export type Recipe = {
+  meal: string;
+  title: string;
+  cuisine: string;
+  ingredients: { id: string; amount: number }[];
+  equipment: string[];
+  steps: { text: string; minutes: number; heat: string }[];
+};
+export type Meal = Recipe & { nutrition: Macros; minutes: number };
+const keys = ["kcal", "protein", "fat", "carbs"] as const;
+function check(total: Macros, target: Macros, tolerance: number, meal: string) {
+  for (const k of keys) {
+    if (
+      !Number.isFinite(total[k]) || Math.abs(total[k] - target[k]) > target[k] * tolerance + 1e-8
+    ) throw Error(meal + " " + k + " outside tolerance");
+  }
+}
+function present(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim();
+}
+function allowed(profile: Profile, ingredient: Ingredient) {
+  return !profile.exclusions.some((x) =>
+    [ingredient.name, ...ingredient.tags].some((t) => t.toLowerCase().includes(x.toLowerCase()))
+  );
+}
+export function validateDay(input: unknown, profile: Profile, catalog: Ingredient[]): Meal[] {
+  const targets = nutritionTargets(profile);
+  const slots = [
+    "breakfast",
+    "lunch",
+    "dinner",
+    ...(targets.snacks.kcal ? ["snacks"] : []),
+  ] as (keyof typeof targets)[];
+  if (!Array.isArray(input) || input.length !== slots.length) throw Error("Missing meals");
+  const total = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+  const meals = slots.map((meal) => {
+    const r = input.find((x: Recipe) => x?.meal === meal) as Recipe;
+    if (
+      !r || !present(r.title) || !present(r.cuisine) || !Array.isArray(r.ingredients) ||
+      !r.ingredients.length ||
+      !Array.isArray(r.equipment) || r.equipment.some((x) => !profile.equipment.includes(x)) ||
+      !Array.isArray(r.steps) || r.steps.length < 3 || r.steps.length > 5
+    ) throw Error("Invalid " + meal);
+    const minutes = r.steps.reduce((sum, s) => {
+      if (!present(s?.text) || !present(s.heat) || !Number.isFinite(s.minutes) || s.minutes <= 0) {
+        throw Error("Invalid step");
+      }
+      return sum + s.minutes;
+    }, 0);
+    if (minutes > profile.cookingMinutes) throw Error("Cooking time exceeded");
+    const instructions = [r.title, ...r.steps.map((s) => s.text)].join(" ").toLowerCase();
+    if (profile.exclusions.some((x) => instructions.includes(x.toLowerCase()))) {
+      throw Error("Excluded food");
+    }
+    const nutrition = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+    const seen = new Set<string>();
+    for (const entry of r.ingredients) {
+      const matches = catalog.filter((i) => i.id === entry?.id);
+      const item = matches[0];
+      if (!item || matches.length !== 1 || seen.has(item.id) || !allowed(profile, item)) {
+        throw Error("Unresolved or excluded ingredient");
+      }
+      seen.add(item.id);
+      const values = portion(item, { amount: entry.amount, unit: item.unit, basis: item.basis });
+      for (const k of keys) nutrition[k] += values[k];
+    }
+    check(nutrition, targets[meal], .15, meal);
+    for (const k of keys) total[k] += nutrition[k];
+    return {
+      meal,
+      title: r.title,
+      cuisine: r.cuisine,
+      equipment: r.equipment,
+      ingredients: r.ingredients.map(({ id, amount }) => ({ id, amount })),
+      steps: r.steps.map(({ text, heat, minutes }) => ({ text, heat, minutes })),
+      nutrition,
+      minutes,
+    };
+  });
+  check(total, targets.daily, .1, "daily");
+  return meals;
+}
+export type Progress = { attempt: number; reason?: string; meals?: Meal[] };
+export type MealGenerator = (prompt: string) => Promise<string>;
+export async function generateDay(
+  profile: Profile,
+  catalog: Ingredient[],
+  generate: MealGenerator,
+  save: (state: Progress) => Promise<void>,
+  previous: Progress = { attempt: 0 },
+) {
+  if (previous.meals) {
+    return { status: "ready" as const, meals: validateDay(previous.meals, profile, catalog) };
+  }
+  const ingredients = catalog.filter((i) => allowed(profile, i)).map((
+    { id, name, unit, basis, per100 },
+  ) => ({ id, name, unit, basis, per100 }));
+  const constraints = {
+    targets: nutritionTargets(profile),
+    ingredients,
+    equipment: profile.equipment,
+    preferences: profile.preferences,
+    exclusions: profile.exclusions,
+    minutes: profile.cookingMinutes,
+  };
+  let reason = previous.reason;
+  for (let attempt = previous.attempt + 1; attempt <= 3; attempt++) {
+    await save({ attempt, reason });
+    let response: string;
+    try {
+      response = await generate(JSON.stringify({ constraints, previousError: reason }));
+    } catch (e) {
+      if ((e as { status?: number })?.status === 429) {
+        await save({ attempt: attempt - 1, reason });
+        return { status: "deferred" as const };
+      }
+      throw Error("Generation unavailable");
+    }
+    let meals: Meal[];
+    try {
+      meals = validateDay(JSON.parse(response), profile, catalog);
+    } catch (e) {
+      reason = e instanceof SyntaxError
+        ? "Malformed JSON"
+        : e instanceof Error
+        ? e.message
+        : "Invalid recipe";
+      await save({ attempt, reason });
+      continue;
+    }
+    await save({ attempt, meals });
+    return { status: "ready" as const, meals };
+  }
+  return { status: "failed" as const, reason };
+}

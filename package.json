@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "ADHD-aware Telegram meal planner — Supabase Edge Functions foundation",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "format": "deno fmt",
     "format:check": "deno fmt --check",
@@ -19,8 +21,15 @@
     "local:serve": "supabase functions serve health",
     "smoke:bea": "deno run --allow-net=www.ica.se scripts/bea-smoke.ts",
     "smoke:nutrition": "deno run --allow-net=dataportal.livsmedelsverket.se scripts/nutrition-smoke.ts",
+    "smoke:day": "deno run --env-file=.env --allow-env --allow-net=generativelanguage.googleapis.com,dataportal.livsmedelsverket.se scripts/day-smoke.ts",
     "bea:import": "deno run --env-file=.env --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY --allow-read=.bea.json --allow-net scripts/bea-import.ts",
     "smoke:local": "deno run --allow-net=127.0.0.1:54321 scripts/smoke-local.ts"
   },
-  "devDependencies": { "deno": "2.9.6", "supabase": "3.0.0" }
+  "devDependencies": {
+    "deno": "2.9.6",
+    "supabase": "3.0.0"
+  },
+  "dependencies": {
+    "@google/genai": "3.12.0"
+  }
 }

@@ -9,6 +9,19 @@ profile lifecycle commands. RCD-156 adds BEA price observations. RCD-159 supplie
 nutrition targets and ingredient calculations. Scheduling and model integrations are later tasks. There is
 no runtime mock mode and no fabricated live data.
 
+## Single-day planning
+
+Use `planDay` with a unique run ID, a validated profile, a resolved ingredient
+catalogue and the Gemini generator. The run ID must identify a single profile
+and catalogue snapshot. The database checkpoints attempts and validated meals.
+Profile changes invalidate saved runs. A quota error defers the run. The model
+receives calculated targets and food constraints instead of body measurements.
+
+Run `npm run smoke:day` explicitly with a free-quota Flash model and Gemini key
+in the ignored environment. The smoke check uses synthetic targets and live
+food records. Run `tests/day.sql` against a migrated disposable local database
+to verify checkpoint conflicts and profile invalidation.
+
 ## Nutrition inputs
 
 Use explicit daily targets when available. Otherwise the Mifflin–St Jeor estimate

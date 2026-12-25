@@ -1,0 +1,123 @@
+import { generateDay, validateDay } from "../supabase/functions/_shared/day.ts";
+import type { Profile } from "../supabase/functions/_shared/profile.ts";
+const profile: Profile = {
+  store: "BEA",
+  exclusions: ["peanut"],
+  preferences: [],
+  equipment: ["stove"],
+  cookingMinutes: 20,
+  budgetSek: 500,
+  timezone: "UTC",
+  schedule: {
+    sunday: "10:00",
+    thursday: "11:00",
+    morning: "09:00",
+    lunch: "13:00",
+    dinner: "19:00",
+  },
+  targets: { kcal: 2000, protein: 100, carbs: 250, fat: 60 },
+};
+const catalog = [{
+  id: "grain",
+  name: "Grain",
+  source: "label" as const,
+  version: "test",
+  url: "https://example.invalid",
+  basis: "raw" as const,
+  unit: "g" as const,
+  per100: { kcal: 200, protein: 10, carbs: 25, fat: 6 },
+  tags: [],
+}];
+const day = ["breakfast", "lunch", "dinner"].map((meal, i) => ({
+  meal,
+  title: "Grain",
+  cuisine: "test",
+  ingredients: [{ id: "grain", amount: [250, 350, 400][i] }],
+  equipment: ["stove"],
+  steps: [{ text: "Prepare grain", minutes: 3, heat: "off" }, {
+    text: "Cook grain",
+    minutes: 10,
+    heat: "medium",
+  }, { text: "Serve", minutes: 1, heat: "off" }],
+}));
+Deno.test("a resumed repair uses the remaining attempt and persists a validated result", async () => {
+  let saved = 0;
+  const result = await generateDay(profile, catalog, (prompt) => {
+    if (!prompt.includes("Malformed JSON") || prompt.includes("budgetSek")) {
+      throw Error("wrong context");
+    }
+    return Promise.resolve(JSON.stringify(day));
+  }, (state) => {
+    if (state.meals) saved = state.attempt;
+    return Promise.resolve();
+  }, { attempt: 2, reason: "Malformed JSON" });
+  if (result.status !== "ready" || saved !== 3) throw Error("repair failed");
+  const over = day.map((m) => ({
+    ...m,
+    ingredients: m.ingredients.map((i) => ({ ...i, amount: i.amount! * 1.12 })),
+  }));
+  try {
+    validateDay(over, profile, catalog);
+  } catch (e) {
+    if (String(e).includes("daily")) return;
+  }
+  throw Error("daily deviation accepted");
+});
+Deno.test("validate known quantities and independently reject diet, time and target violations", () => {
+  if (validateDay(day, profile, catalog)[0]?.nutrition.kcal !== 500) throw Error("wrong nutrition");
+  for (
+    const change of [
+      { ingredients: [{ id: "fake", amount: 250 }] },
+      { ingredients: [{ id: "grain", amount: 300 }] },
+      { title: "Peanut grain" },
+      { equipment: ["oven"] },
+      { steps: day[0]!.steps.map((s) => ({ ...s, minutes: 10 })) },
+    ]
+  ) {
+    try {
+      validateDay([{ ...day[0], ...change }, ...day.slice(1)], profile, catalog);
+    } catch {
+      continue;
+    }
+    throw Error("invalid meal accepted");
+  }
+});
+Deno.test("repair is bounded and quota exhaustion defers without another request", async () => {
+  let calls = 0;
+  const result = await generateDay(profile, catalog, () => {
+    calls++;
+    return Promise.resolve("[]");
+  }, () => Promise.resolve());
+  if (result.status !== "failed" || calls !== 3) throw Error("unbounded repair");
+  const deferred = await generateDay(
+    profile,
+    catalog,
+    () => Promise.reject({ status: 429 }),
+    () => Promise.resolve(),
+  );
+  if (deferred.status !== "deferred") throw Error("quota");
+});
+
+Deno.test("a malformed first response is repaired without carrying private measurements", async () => {
+  const saved: number[] = [];
+  let calls = 0;
+  const result = await generateDay(
+    {
+      ...profile,
+      maintenance: { age: 37, weightKg: 71, heightCm: 172, sex: "male", activityFactor: 1.55 },
+    },
+    catalog,
+    (prompt) => {
+      if (prompt.includes("weightKg") || prompt.includes("heightCm")) throw Error("private input");
+      calls++;
+      return Promise.resolve(calls === 1 ? "invalid" : JSON.stringify(day));
+    },
+    (state) => {
+      saved.push(state.attempt);
+      return Promise.resolve();
+    },
+  );
+  if (result.status !== "ready" || calls !== 2 || saved.join() !== "1,1,2,2") {
+    throw Error("repair checkpoint");
+  }
+});
