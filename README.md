@@ -6,8 +6,9 @@ a grocery cart aiming at 80% of a strict weekly maximum.
 
 **Current state:** RCD-152 provides private Telegram ingress, queued replies and
 profile lifecycle commands. RCD-156 adds BEA price observations. RCD-159 supplies
-nutrition targets and ingredient calculations. Scheduling and model integrations are later tasks. There is
-no runtime mock mode and no fabricated live data.
+nutrition targets and ingredient calculations. RCD-165 adds timezone-aware
+scheduled delivery, inventory review and `/inventory`. There is no runtime mock
+mode and no fabricated live data.
 
 ## Single-day planning
 
@@ -85,9 +86,12 @@ update the profile. A different chat cannot replace an existing pilot.
 Point Telegram at `/functions/v1/telegram` with the configured webhook secret.
 Invoke `/functions/v1/telegram-worker` by POST with the separate
 `x-job-secret` header for each queued update. The worker sends one reply per
-call. Scheduled polling is part of RCD-165. A failed send leaves the job
-available for retry after 60 seconds. A network timeout after delivery may
-result in a repeated message.
+call, then claims one due scheduled delivery. Cron invokes that worker every
+minute through `dispatch_worker` after Vault has `consumer_function_url` and
+`internal_job_secret`. A failed send leaves the job available for retry after
+60 seconds. A network timeout after delivery may result in a repeated message.
+Sunday planning uses the saved catalogue and current confirmed stock. Pause
+stops generation and delivery. Resume schedules future events only.
 
 To run the database test on a fresh local Supabase stack, run
 `psql -h 127.0.0.1 -p 54322 -U postgres -v ON_ERROR_STOP=1 -f tests/pilot.sql`

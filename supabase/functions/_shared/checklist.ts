@@ -46,6 +46,7 @@ export function render(
   state: State,
   view: "proposal" | "week" | "today" | "shopping" | "change" | "replace",
   day = 0,
+  slot?: string,
 ): Message[] {
   const { plan, version, checked, catalog } = state;
   const result: Message[] = [];
@@ -84,6 +85,7 @@ export function render(
   }
   if (view === "today") {
     for (const [index, m] of (plan.meals[day] ?? []).entries()) {
+      if (slot && slot !== m.meal) continue;
       if (m.photo) result.push({ photo: m.photo });
       const ingredients = m.ingredients.map((i) => {
         const item = catalog.find((c) => c.id === i.id);
