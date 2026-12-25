@@ -113,9 +113,15 @@ export async function generateDay(
     try {
       response = await generate(JSON.stringify({ constraints, previousError: reason }));
     } catch (e) {
-      if ((e as { status?: number })?.status === 429) {
+      const status = (e as { status?: number })?.status;
+      if (status === 429) {
         await save({ attempt: attempt - 1, reason });
         return { status: "deferred" as const };
+      }
+      if (status === 504) {
+        reason = "Generation deadline exceeded";
+        await save({ attempt, reason });
+        continue;
       }
       throw Error("Generation unavailable");
     }
