@@ -74,11 +74,17 @@ export function planStoredWeek(
     input,
     (index, history, attempt) => {
       const week = JSON.parse(history) as {
-        previousMeals?: { ingredients?: { id: string }[] }[];
+        previousMeals?: { ingredients?: { id: string; amount: number }[] }[];
       };
-      const used = (week.previousMeals ?? []).map((meal) =>
+      const previousMeals = week.previousMeals ?? [];
+      const used = previousMeals.map((meal) =>
         (meal.ingredients ?? []).map((item) => item.id).sort().join("|")
       );
+      const previousProteins = previousMeals.slice(-3).flatMap((meal) => {
+        const main = [...(meal.ingredients ?? [])].sort((a, b) => b.amount - a.amount)[0];
+        const protein = input.catalog.find((item) => item.id === main?.id)?.proteinGroup;
+        return protein ? [protein] : [];
+      });
       return planDay(
         chat,
         run + ":" + attempt + ":" + index,
@@ -86,6 +92,7 @@ export function planStoredWeek(
         input.catalog,
         (prompt) => generate(JSON.stringify({ day: JSON.parse(prompt), week })),
         used,
+        previousProteins,
       );
     },
   );

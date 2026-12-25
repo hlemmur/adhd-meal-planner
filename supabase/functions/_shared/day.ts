@@ -1,6 +1,6 @@
 import { type NutritionRecord, nutritionTargets, portion } from "./nutrition.ts";
 import type { Macros, Profile } from "./profile.ts";
-export type Ingredient = NutritionRecord & { tags: string[] };
+export type Ingredient = NutritionRecord & { tags: string[]; proteinGroup?: string };
 export type Recipe = {
   meal: string;
   title: string;
@@ -92,6 +92,15 @@ function rejectRepeats(meals: Meal[], used: string[]) {
   if (meals.some((meal) => used.includes(signature(meal)))) throw Error("Repeated dish");
   return meals;
 }
+function rejectProteins(meals: Meal[], catalog: Ingredient[], previous: string[]) {
+  if (!previous.length) return meals;
+  for (const meal of meals) {
+    const main = meal.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+    const protein = catalog.find((item) => item.id === main.id)?.proteinGroup;
+    if (protein && previous.includes(protein)) throw Error("Repeated protein");
+  }
+  return meals;
+}
 function mealNutrition(recipe: Recipe, catalog: Ingredient[]) {
   const nutrition = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
   for (const entry of recipe.ingredients) {
@@ -148,12 +157,17 @@ export async function generateDay(
   save: (state: Progress) => Promise<void>,
   previous: Progress = { attempt: 0 },
   used: string[] = [],
+  previousProteins: string[] = [],
 ) {
   if (previous.meals) {
     try {
       return {
         status: "ready" as const,
-        meals: rejectRepeats(validateDay(previous.meals, profile, catalog), used),
+        meals: rejectProteins(
+          rejectRepeats(validateDay(previous.meals, profile, catalog), used),
+          catalog,
+          previousProteins,
+        ),
       };
     } catch (e) {
       previous = {
@@ -173,6 +187,7 @@ export async function generateDay(
     exclusions: profile.exclusions,
     minutes: profile.cookingMinutes,
     avoidDishSignatures: used,
+    avoidProteinGroups: previousProteins,
   };
   let reason = previous.reason;
   for (let attempt = previous.attempt + 1; attempt <= 3; attempt++) {
@@ -197,12 +212,20 @@ export async function generateDay(
     try {
       const parsed = JSON.parse(response);
       try {
-        meals = rejectRepeats(validateDay(parsed, profile, catalog), used);
+        meals = rejectProteins(
+          rejectRepeats(validateDay(parsed, profile, catalog), used),
+          catalog,
+          previousProteins,
+        );
       } catch (e) {
         if (!(e instanceof Error) || !e.message.includes("outside tolerance")) throw e;
-        meals = rejectRepeats(
-          validateDay(repairPortions(parsed, profile, catalog), profile, catalog),
-          used,
+        meals = rejectProteins(
+          rejectRepeats(
+            validateDay(repairPortions(parsed, profile, catalog), profile, catalog),
+            used,
+          ),
+          catalog,
+          previousProteins,
         );
       }
     } catch (e) {
