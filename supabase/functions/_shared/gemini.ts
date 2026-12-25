@@ -40,7 +40,7 @@ function flash(apiKey: string, model: string) {
   // The planner owns the attempt budget, including quota deferral.
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { timeout: 40000, retryOptions: { attempts: 1 } },
+    httpOptions: { timeout: 90000, retryOptions: { attempts: 1 } },
   });
 }
 export async function extractReceipt(

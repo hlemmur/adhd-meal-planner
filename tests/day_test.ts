@@ -97,6 +97,15 @@ Deno.test("repair is bounded and quota exhaustion defers without another request
   );
   if (deferred.status !== "deferred") throw Error("quota");
 });
+Deno.test("a deadline error retries within the attempt budget", async () => {
+  let calls = 0;
+  const result = await generateDay(profile, catalog, () => {
+    calls++;
+    if (calls === 1) return Promise.reject({ status: 504 });
+    return Promise.resolve(JSON.stringify(day));
+  }, () => Promise.resolve());
+  if (result.status !== "ready" || calls !== 2) throw Error("deadline retry");
+});
 
 Deno.test("a malformed first response is repaired without carrying private measurements", async () => {
   const saved: number[] = [];
