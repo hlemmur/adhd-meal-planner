@@ -98,7 +98,21 @@ export function render(
           m.meal + " · " + m.title + "\n" + m.minutes + " min · ~" + Math.round(m.nutrition.kcal) +
             " kcal · " + Math.round(m.nutrition.protein) + " g protein\n1 portion\n" + ingredients +
             "\n\n" + steps,
-          buttons(button("Change a meal", "change:" + day + ":" + index)),
+          {
+            inline_keyboard: [
+              [
+                button("❤️ Like", "like:" + day + ":" + index),
+                button("✅ Done", "done:" + day + ":" + index),
+              ],
+              [
+                button("Start", "start:" + day + ":" + index),
+                button("Snooze", "snooze:" + day + ":" + index),
+                button("Swap", "change:" + day + ":" + index),
+                button("Skip", "skip:" + day + ":" + index),
+              ],
+              [button("Low energy", "easy:" + day + ":" + index)],
+            ],
+          },
         ),
       );
     }

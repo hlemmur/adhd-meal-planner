@@ -91,6 +91,22 @@ const stock: Stock[] = [{
   priority: 1,
 }];
 const input = { profile, days, catalog, stock, context, spentOre: 1000 };
+Deno.test("swaps omit cooked and skipped meals from remaining purchases and preserve recipe checks", () => {
+  const completed = [{ date: "2026-01-05", meal: "breakfast" }];
+  const revised = planWeek({ ...input, completed, stock: [] });
+  const original = planWeek({ ...input, stock: [] });
+  const total = (p: typeof revised) => p.cart.reduce((n, c) => n + c.amount, 0);
+  if (total(original) - total(revised) !== 250 || revised.meals[0]?.[0]?.title !== "breakfast0") {
+    throw Error("charged twice");
+  }
+});
+Deno.test("planning includes feedback as data", async () => {
+  const feedback = [{ title: "soup", comment: "liked the sauce", liked: true }];
+  await generateWeek({ ...input, feedback }, (_, prompt) => {
+    if (!prompt.includes("liked the sauce")) throw Error("missing feedback");
+    return Promise.resolve({ status: "deferred" });
+  });
+});
 Deno.test("prefer fresh dishes over recent repeats and report limited cuisine variety", () => {
   const recent = planWeek(input).meals.flat();
   const same = planWeek({ ...input, history: recent });
