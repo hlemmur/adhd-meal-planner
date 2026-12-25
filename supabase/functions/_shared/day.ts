@@ -85,15 +85,33 @@ export function validateDay(input: unknown, profile: Profile, catalog: Ingredien
 }
 export type Progress = { attempt: number; reason?: string; meals?: Meal[] };
 export type MealGenerator = (prompt: string) => Promise<string>;
+function signature(meal: { ingredients: { id: string }[] }) {
+  return meal.ingredients.map((i) => i.id).sort().join("|");
+}
+function rejectRepeats(meals: Meal[], used: string[]) {
+  if (meals.some((meal) => used.includes(signature(meal)))) throw Error("Repeated dish");
+  return meals;
+}
 export async function generateDay(
   profile: Profile,
   catalog: Ingredient[],
   generate: MealGenerator,
   save: (state: Progress) => Promise<void>,
   previous: Progress = { attempt: 0 },
+  used: string[] = [],
 ) {
   if (previous.meals) {
-    return { status: "ready" as const, meals: validateDay(previous.meals, profile, catalog) };
+    try {
+      return {
+        status: "ready" as const,
+        meals: rejectRepeats(validateDay(previous.meals, profile, catalog), used),
+      };
+    } catch (e) {
+      previous = {
+        attempt: previous.attempt,
+        reason: e instanceof Error ? e.message : "Repeated dish",
+      };
+    }
   }
   const ingredients = catalog.filter((i) => allowed(profile, i)).map((
     { id, name, unit, basis, per100 },
@@ -105,6 +123,7 @@ export async function generateDay(
     preferences: profile.preferences,
     exclusions: profile.exclusions,
     minutes: profile.cookingMinutes,
+    avoidDishSignatures: used,
   };
   let reason = previous.reason;
   for (let attempt = previous.attempt + 1; attempt <= 3; attempt++) {
@@ -127,7 +146,7 @@ export async function generateDay(
     }
     let meals: Meal[];
     try {
-      meals = validateDay(JSON.parse(response), profile, catalog);
+      meals = rejectRepeats(validateDay(JSON.parse(response), profile, catalog), used);
     } catch (e) {
       reason = e instanceof SyntaxError
         ? "Malformed JSON"

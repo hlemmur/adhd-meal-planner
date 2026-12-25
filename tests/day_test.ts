@@ -105,6 +105,33 @@ Deno.test("planner Gemini calls use low thinking for free-tier latency", async (
     throw Error("gemini thinking config");
   }
 });
+Deno.test("a repeated dish signature is repaired instead of published", async () => {
+  const variedCatalog = [...catalog, { ...catalog[0]!, id: "bean", name: "Bean" }];
+  const varied = day.map((meal) => ({
+    ...meal,
+    title: "Bean",
+    ingredients: [{ id: "bean", amount: meal.ingredients[0]!.amount }],
+  }));
+  let calls = 0;
+  const result = await generateDay(
+    profile,
+    variedCatalog,
+    (prompt) => {
+      calls++;
+      if (!prompt.includes("avoidDishSignatures") || !prompt.includes("grain")) {
+        throw Error("missing used signatures");
+      }
+      return Promise.resolve(JSON.stringify(calls === 1 ? day : varied));
+    },
+    () => Promise.resolve(),
+    { attempt: 0 },
+    ["grain"],
+  );
+  if (result.status !== "ready" || calls !== 2) throw Error("repeat accepted");
+  if (result.meals.some((meal) => meal.ingredients[0]?.id !== "bean")) {
+    throw Error("repeat not repaired");
+  }
+});
 Deno.test("a deadline error retries within the attempt budget", async () => {
   let calls = 0;
   const result = await generateDay(profile, catalog, () => {
