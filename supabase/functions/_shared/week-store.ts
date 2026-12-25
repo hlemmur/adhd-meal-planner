@@ -1,7 +1,10 @@
 import { planDay } from "./day-store.ts";
 import type { MealGenerator } from "./day.ts";
 import { generateWeek, weekForPurchase, type WeekInput } from "./week.ts";
+import { geminiGenerator } from "./gemini.ts";
+import type { Profile } from "./profile.ts";
 import { rpc } from "./rpc.ts";
+import type { State } from "./checklist.ts";
 
 export async function planFromInventory(
   chat: number,
@@ -29,6 +32,36 @@ export async function planFromInventory(
     p_revision: snapshot.revision,
   });
   return { ...result, version };
+}
+
+export async function proposeSunday(
+  chat: number,
+  date: string,
+): Promise<State | "deferred" | string> {
+  const profile = await rpc("pilot_profile", { p_chat: chat }) as Profile;
+  const catalog = await rpc("latest_catalog", { p_chat: chat }) as WeekInput["catalog"] | null;
+  if (!catalog?.length) return "Add ingredient prices before Sunday planning.";
+  const result = await planFromInventory(chat, "sunday:" + date, {
+    profile,
+    catalog,
+    context: {
+      now: new Date().toISOString(),
+      shoppingDate: date,
+      channel: "store",
+      member: false,
+      selfScan: false,
+    },
+  }, geminiGenerator(Deno.env.get("GEMINI_API_KEY") ?? "", Deno.env.get("GEMINI_MODEL") ?? ""));
+  if (result.status === "deferred") return "deferred";
+  if (result.status !== "ready" || !("version" in result) || !result.plan) {
+    return "Could not plan next week. Open /week after checking stock and prices.";
+  }
+  return {
+    version: Number(result.version),
+    checked: [],
+    catalog,
+    plan: result.plan,
+  } as State;
 }
 
 export function planStoredWeek(

@@ -6,6 +6,8 @@ type Job = {
   lease?: string;
   text: string;
   confirm?: string;
+  adjust?: string;
+  slot?: string;
   view?: "today" | "week" | "shopping" | "change" | "proposal" | "replace" | "receipt";
   upload?: Upload;
   date?: string;
@@ -33,7 +35,20 @@ export async function drain(
     }
     job = { id: job.id, lease: job.lease, ...result };
   }
-  const body: Record<string, unknown> = { text: job.text };
+  const body = reply(job);
+  if (job.view === "replace" && job.state && job.action && replace) {
+    await deliver(await replace(job.state, job.action), (message) => send(message));
+  } else if (job.view && job.view !== "receipt" && job.state) {
+    await deliver(
+      render(job.state, job.view, job.day, job.slot),
+      (message: Message) => send(message),
+    );
+  } else await send(body);
+  if (job.id !== undefined) await rpc("finish_update", { p_id: job.id, p_lease: job.lease });
+  return true;
+}
+export function reply(job: Pick<Job, "confirm" | "adjust" | "text">): Message {
+  const body: Message = { text: job.text };
   if (job.confirm) {
     body.reply_markup = {
       inline_keyboard: [[{
@@ -45,16 +60,15 @@ export async function drain(
           ? "Add remaining items"
           : job.confirm.startsWith("correct:")
           ? "Correct"
+          : job.confirm.startsWith("approve:")
+          ? "Approve"
           : "Confirm deletion",
         callback_data: job.confirm,
       }]],
     };
   }
-  if (job.view === "replace" && job.state && job.action && replace) {
-    await deliver(await replace(job.state, job.action), (message) => send(message));
-  } else if (job.view && job.view !== "receipt" && job.state) {
-    await deliver(render(job.state, job.view, job.day), (message: Message) => send(message));
-  } else await send(body);
-  if (job.id !== undefined) await rpc("finish_update", { p_id: job.id, p_lease: job.lease });
-  return true;
+  if (job.adjust) {
+    body.reply_markup?.inline_keyboard[0]?.push({ text: "Adjust", callback_data: job.adjust });
+  }
+  return body;
 }

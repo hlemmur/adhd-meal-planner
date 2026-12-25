@@ -9,7 +9,7 @@
 
 ## Delivery
 
-- One ready issue, isolated `codex/<ticket-id>-<short-description>` branch and PR at a time.
+- One ready issue, isolated `cursor/<ticket-id>-<short-description>` branch and PR at a time.
 - Follow TDD for behaviour changes and add appropriate deterministic tests.
 - Application integrations are real. Fixtures/mocks are for code-level tests only; no runtime mock mode or fabricated fallback.
 - Run `npm run check`, inspect `git status --short` and staged changes, then commit intended changes descriptively. Preserve unrelated work.

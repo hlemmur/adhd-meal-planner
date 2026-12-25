@@ -3,6 +3,8 @@ import { drain } from "../telegram/worker.ts";
 import { replaceMeal } from "../_shared/replace.ts";
 import { purchaseReview } from "../_shared/receipt.ts";
 import { extractReceipt } from "../_shared/gemini.ts";
+import { runSchedule } from "../_shared/schedule.ts";
+import { proposeSunday } from "../_shared/week-store.ts";
 async function download(id: string) {
   const base = "https://api.telegram.org/";
   const signal = AbortSignal.timeout(10000);
@@ -56,20 +58,21 @@ Deno.serve(async (request) => {
   if (request.method !== "POST") return new Response(null, { status: 405 });
   if (request.headers.get("x-job-secret") !== secret) return new Response(null, { status: 401 });
   try {
+    const send = async (body: Record<string, unknown>) => {
+      const result = await fetch(
+        "https://api.telegram.org/bot" + token + (body.photo ? "/sendPhoto" : "/sendMessage"),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...body, chat_id: chat }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      if (!result.ok || !(await result.json()).ok) throw Error("Delivery failed");
+    };
     const processed = await drain(
       rpc,
-      async (body) => {
-        const result = await fetch(
-          "https://api.telegram.org/bot" + token + (body.photo ? "/sendPhoto" : "/sendMessage"),
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ...body, chat_id: chat }),
-            signal: AbortSignal.timeout(10000),
-          },
-        );
-        if (!result.ok || !(await result.json()).ok) throw Error("Delivery failed");
-      },
+      send,
       (state, action) => replaceMeal(chat, state, action),
       (upload, date, state) =>
         purchaseReview(upload, date, state, download, (bytes, mime) =>
@@ -89,7 +92,8 @@ Deno.serve(async (request) => {
             p_ore: d.foodOre,
           })),
     );
-    return Response.json({ processed });
+    const scheduled = await runSchedule(chat, rpc, send, (date) => proposeSunday(chat, date));
+    return Response.json({ processed, scheduled });
   } catch {
     return new Response(null, { status: 503 });
   }
