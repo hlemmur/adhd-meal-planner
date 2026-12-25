@@ -101,6 +101,23 @@ function rejectProteins(meals: Meal[], catalog: Ingredient[], previous: string[]
   }
   return meals;
 }
+function repairProteinMains(input: unknown, catalog: Ingredient[], previous: string[]) {
+  if (!Array.isArray(input) || !previous.length) return input;
+  const recipes = structuredClone(input) as Recipe[];
+  for (const recipe of recipes) {
+    if (!Array.isArray(recipe.ingredients) || !recipe.ingredients.length) continue;
+    const main = recipe.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+    const protein = catalog.find((item) => item.id === main.id)?.proteinGroup;
+    if (!protein || !previous.includes(protein)) continue;
+    const alternative = recipe.ingredients.find((entry) => {
+      const group = catalog.find((item) => item.id === entry.id)?.proteinGroup;
+      return entry.id !== main.id && group && !previous.includes(group);
+    }) ?? recipe.ingredients.find((entry) => entry.id !== main.id);
+    if (!alternative) continue;
+    alternative.amount = Math.max(alternative.amount, main.amount + 1);
+  }
+  return recipes;
+}
 function mealNutrition(recipe: Recipe, catalog: Ingredient[]) {
   const nutrition = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
   for (const entry of recipe.ingredients) {
@@ -218,12 +235,17 @@ export async function generateDay(
           previousProteins,
         );
       } catch (e) {
-        if (!(e instanceof Error) || !e.message.includes("outside tolerance")) throw e;
+        if (
+          !(e instanceof Error) ||
+          !(e.message.includes("outside tolerance") || e.message === "Repeated protein")
+        ) throw e;
+        const repaired = repairPortions(
+          repairProteinMains(parsed, catalog, previousProteins),
+          profile,
+          catalog,
+        );
         meals = rejectProteins(
-          rejectRepeats(
-            validateDay(repairPortions(parsed, profile, catalog), profile, catalog),
-            used,
-          ),
+          rejectRepeats(validateDay(repaired, profile, catalog), used),
           catalog,
           previousProteins,
         );

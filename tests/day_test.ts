@@ -157,6 +157,39 @@ Deno.test("a repeated consecutive protein group is repaired instead of published
   );
   if (result.status !== "ready" || calls !== 2) throw Error("protein repeat accepted");
 });
+Deno.test("a repeated breakfast protein main is repaired by promoting another ingredient", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+  ];
+  const dairyMain = day.map((meal) => {
+    const amount = Number(meal.ingredients[0]?.amount);
+    return {
+      ...meal,
+      ingredients: [
+        { id: "grain", amount: amount * 0.4 },
+        { id: "milk", amount: amount * 0.6 },
+      ],
+    };
+  });
+  let calls = 0;
+  const result = await generateDay(
+    profile,
+    mixedCatalog,
+    () => {
+      calls++;
+      return Promise.resolve(JSON.stringify(dairyMain));
+    },
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy"],
+  );
+  if (result.status !== "ready" || calls !== 1) throw Error("protein main not repaired");
+  const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
+  const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  if (main.id !== "grain") throw Error("dairy remained breakfast main");
+});
 Deno.test("out-of-tolerance portions are repaired without another model call", async () => {
   const over = structuredClone(day);
   over[0]!.ingredients[0]!.amount = 300;
