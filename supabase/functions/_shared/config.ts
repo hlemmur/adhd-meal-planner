@@ -4,6 +4,7 @@ export type Environment = Readonly<Record<string, string | undefined>>;
 export const requiredVariables = {
   health: [],
   webhook: [
+    "PILOT_CHAT_ID",
     "SUPABASE_URL",
     "SUPABASE_SERVICE_ROLE_KEY",
     "TELEGRAM_BOT_TOKEN",
@@ -12,6 +13,7 @@ export const requiredVariables = {
   "webhook-registration": ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_URL"],
   planning: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "GEMINI_API_KEY", "GEMINI_MODEL"],
   scheduler: [
+    "PILOT_CHAT_ID",
     "SUPABASE_URL",
     "SUPABASE_SERVICE_ROLE_KEY",
     "TELEGRAM_BOT_TOKEN",

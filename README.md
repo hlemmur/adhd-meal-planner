@@ -1,12 +1,11 @@
 # ADHD Meal Planner
 
-An ADHD-aware Telegram meal planner for an invited adult pilot in Sweden. The MVP
+An ADHD-aware Telegram meal planner for one private pilot in Sweden. The MVP
 targets ICA Kvantum BEA, fresh varied meals, calculated maintenance nutrition and
 a grocery cart aiming at 80% of a strict weekly maximum.
 
-**Current state:** CAR-151 repository foundation only. A real Supabase health
-function and configuration validator work; the Telegram bot, ICA collection,
-nutrition planning, scheduling and model integrations are later tasks. There is
+**Current state:** RCD-152 provides private Telegram ingress, queued replies and
+profile lifecycle commands. ICA collection, nutrition planning, scheduling and model integrations are later tasks. There is
 no runtime mock mode and no fabricated live data.
 
 ## Architecture and references
@@ -15,8 +14,28 @@ no runtime mock mode and no fabricated live data.
 - Supabase Cron dispatches due work; Queues provide persistent planning/delivery tasks.
 - The planned `@google/genai` adapter calls a pinned stable Gemini Flash model with
   verified free quota. The application validates nutrition and budget independently.
-- [Canonical specification](docs/mvp-spec.md), [task requirements](docs/implementation-tasks.md),
-  [original full plan](MVP_PLAN.md), [Linear parent CAR-150](https://linear.app/radical-creation/issue/CAR-150/mvp-adhd-aware-telegram-meal-planner).
+- [Canonical specification](docs/mvp-spec.md), [historical tasks](docs/implementation-tasks.md),
+  [original full plan](MVP_PLAN.md), [Linear parent RCD-150](https://linear.app/radical-creation/issue/RCD-150/mvp-adhd-aware-telegram-meal-planner).
+
+## Private pilot setup
+
+After applying the migration, set the private numeric Telegram user ID in
+`PILOT_CHAT_ID` in the operator's ignored `.env` and the function secrets.
+Create an ignored `.pilot.json` using the [profile schema](supabase/functions/_shared/profile.ts).
+Use the [synthetic example](tests/profile_test.ts) as a guide. Run
+`npm run pilot:provision` with the correct project URL and server key. Repeat to
+update the profile. A different chat cannot replace an existing pilot.
+
+Point Telegram at `/functions/v1/telegram` with the configured webhook secret.
+Invoke `/functions/v1/telegram-worker` by POST with the separate
+`x-job-secret` header for each queued update. The worker sends one reply per
+call. Scheduled polling is part of RCD-165. A failed send leaves the job
+available for retry after 60 seconds. A network timeout after delivery may
+result in a repeated message.
+
+To run the database test on a fresh local Supabase stack, run
+`psql -h 127.0.0.1 -p 54322 -U postgres -v ON_ERROR_STOP=1 -f tests/pilot.sql`
+against a disposable database before applying the migration. The test rolls back.
 
 ```text
 supabase/functions/health/       Public liveness handler + runtime entry point

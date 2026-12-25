@@ -1,0 +1,65 @@
+export type Macros = { kcal: number; protein: number; fat: number; carbs: number };
+export type Profile = {
+  store: "BEA";
+  exclusions: string[];
+  preferences: string[];
+  equipment: string[];
+  cookingMinutes: number;
+  budgetSek: number;
+  timezone: string;
+  schedule: Record<"sunday" | "thursday" | "morning" | "lunch" | "dinner", string>;
+  targets?: Macros;
+  maintenance?: {
+    age: number;
+    weightKg: number;
+    heightCm: number;
+    sex: "female" | "male";
+    activityFactor: number;
+  };
+  allocations?: { breakfast: number; lunch: number; dinner: number; snacks: number };
+};
+function positive(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+export function validateProfile(value: unknown): string[] {
+  const p = (value ?? {}) as Partial<Profile>;
+  const errors: string[] = [];
+  if (p.store !== "BEA") errors.push("store");
+  for (const key of ["exclusions", "preferences", "equipment"] as const) {
+    const list = p[key];
+    if (
+      !Array.isArray(list) || list.some((x) => typeof x !== "string" || !x.trim()) ||
+      key === "equipment" && !list.length
+    ) errors.push(key);
+  }
+  if (!positive(p.budgetSek)) errors.push("budgetSek");
+  if (!positive(p.cookingMinutes)) errors.push("cookingMinutes");
+  try {
+    if (!p.timezone || typeof p.timezone !== "string") throw Error();
+    new Intl.DateTimeFormat("en", { timeZone: p.timezone });
+  } catch {
+    errors.push("timezone");
+  }
+  for (const key of ["sunday", "thursday", "morning", "lunch", "dinner"] as const) {
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.schedule?.[key] ?? "")) {
+      errors.push("schedule." + key);
+    }
+  }
+  const t = p.targets;
+  const m = p.maintenance;
+  if (t !== undefined) {
+    if (!t || ![t.kcal, t.protein, t.fat, t.carbs].every(positive)) errors.push("targets");
+  } else if (
+    !m || !Number.isInteger(m.age) || m.age < 18 ||
+    ![m.heightCm, m.weightKg, m.activityFactor].every(positive) ||
+    !["female", "male"].includes(m.sex)
+  ) errors.push("targets");
+  if (p.allocations !== undefined) {
+    const a = p.allocations;
+    if (
+      !a || ![a.breakfast, a.lunch, a.dinner].every(positive) || !Number.isFinite(a.snacks) ||
+      a.snacks < 0 || Math.abs(a.breakfast + a.lunch + a.dinner + a.snacks - 1) > 1e-8
+    ) errors.push("allocations");
+  }
+  return errors;
+}
