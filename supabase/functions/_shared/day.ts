@@ -92,6 +92,55 @@ function rejectRepeats(meals: Meal[], used: string[]) {
   if (meals.some((meal) => used.includes(signature(meal)))) throw Error("Repeated dish");
   return meals;
 }
+function mealNutrition(recipe: Recipe, catalog: Ingredient[]) {
+  const nutrition = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+  for (const entry of recipe.ingredients) {
+    const item = catalog.find((i) => i.id === entry.id);
+    if (!item) throw Error("Unresolved or excluded ingredient");
+    const values = portion(item, { amount: entry.amount, unit: item.unit, basis: item.basis });
+    for (const k of keys) nutrition[k] += values[k];
+  }
+  return nutrition;
+}
+function repairPortions(input: unknown, profile: Profile, catalog: Ingredient[]) {
+  if (!Array.isArray(input)) return input;
+  const targets = nutritionTargets(profile);
+  const recipes = structuredClone(input) as Recipe[];
+  for (const recipe of recipes) {
+    const target = targets[recipe.meal as keyof typeof targets];
+    if (!target || !Array.isArray(recipe.ingredients) || !recipe.ingredients.length) continue;
+    for (let i = 0; i < 8; i++) {
+      const nutrition = mealNutrition(recipe, catalog);
+      const worst = keys.map((k) => ({
+        k,
+        gap: target[k] ? (nutrition[k] - target[k]) / target[k] : 0,
+      })).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap))[0]!;
+      if (Math.abs(worst.gap) <= 0.15) break;
+      if (
+        worst.k === "kcal" ||
+        keys.every((k) =>
+          Math.sign(nutrition[k] - target[k]) === Math.sign(worst.gap) ||
+          Math.abs((nutrition[k] - target[k]) / (target[k] || 1)) <= 0.15
+        )
+      ) {
+        const factor = target.kcal / nutrition.kcal;
+        if (Number.isFinite(factor) && factor > 0) {
+          for (const entry of recipe.ingredients) entry.amount *= factor;
+        }
+        continue;
+      }
+      const ranked = [...recipe.ingredients].sort((a, b) => {
+        const left = catalog.find((item) => item.id === a.id)?.per100[worst.k] ?? 0;
+        const right = catalog.find((item) => item.id === b.id)?.per100[worst.k] ?? 0;
+        return right - left;
+      });
+      const chosen = ranked[0];
+      if (!chosen || chosen.amount <= 0) break;
+      chosen.amount *= worst.gap > 0 ? 0.9 : 1.1;
+    }
+  }
+  return recipes;
+}
 export async function generateDay(
   profile: Profile,
   catalog: Ingredient[],
@@ -146,7 +195,16 @@ export async function generateDay(
     }
     let meals: Meal[];
     try {
-      meals = rejectRepeats(validateDay(JSON.parse(response), profile, catalog), used);
+      const parsed = JSON.parse(response);
+      try {
+        meals = rejectRepeats(validateDay(parsed, profile, catalog), used);
+      } catch (e) {
+        if (!(e instanceof Error) || !e.message.includes("outside tolerance")) throw e;
+        meals = rejectRepeats(
+          validateDay(repairPortions(parsed, profile, catalog), profile, catalog),
+          used,
+        );
+      }
     } catch (e) {
       reason = e instanceof SyntaxError
         ? "Malformed JSON"

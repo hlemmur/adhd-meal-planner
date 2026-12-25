@@ -132,6 +132,17 @@ Deno.test("a repeated dish signature is repaired instead of published", async ()
     throw Error("repeat not repaired");
   }
 });
+Deno.test("out-of-tolerance portions are repaired without another model call", async () => {
+  const over = structuredClone(day);
+  over[0]!.ingredients[0]!.amount = 300;
+  let calls = 0;
+  const result = await generateDay(profile, catalog, () => {
+    calls++;
+    return Promise.resolve(JSON.stringify(over));
+  }, () => Promise.resolve());
+  if (result.status !== "ready" || calls !== 1) throw Error("portion repair skipped");
+  validateDay(result.meals, profile, catalog);
+});
 Deno.test("a deadline error retries within the attempt budget", async () => {
   let calls = 0;
   const result = await generateDay(profile, catalog, () => {
