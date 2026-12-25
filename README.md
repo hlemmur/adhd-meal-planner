@@ -125,6 +125,8 @@ npm run config:check -- health
 requires neither external credentials, Docker nor integration network access.
 Run `npm run eval` for the offline fixture suite. Run `npm run eval:live` only
 with a pinned free-quota Flash model; missing credentials or quota is a non-pass.
+Hosted deploy, backup and recovery steps are in [docs/runbook.md](docs/runbook.md).
+Ordinary checks never deploy or migrate hosted resources.
 Tests use fixtures/mock boundaries only where necessary. Deno tests have no
 network, environment or filesystem permissions by default.
 
