@@ -5,8 +5,33 @@ targets ICA Kvantum BEA, fresh varied meals, calculated maintenance nutrition an
 a grocery cart aiming at 80% of a strict weekly maximum.
 
 **Current state:** RCD-152 provides private Telegram ingress, queued replies and
-profile lifecycle commands. ICA collection, nutrition planning, scheduling and model integrations are later tasks. There is
+profile lifecycle commands. RCD-156 adds BEA price observations. Nutrition planning, scheduling and model integrations are later tasks. There is
 no runtime mock mode and no fabricated live data.
+
+## BEA price evidence
+
+Run `npm run smoke:bea` for a read-only check of [BEA's public offers](https://www.ica.se/erbjudanden/ica-kvantum-bea-livsmedel-1003686/).
+The authenticated `bea-refresh` function takes a POST with the internal job secret
+and saves observations. The source is public, requires no login and exposes
+weekly offers. ICA's robots file does not exclude this page for general clients.
+The adapter checks the store name and ID, reads only the weekly offers array and
+never executes scripts. Refresh before publishing a plan.
+
+The sample returned 18 supported food offers, 16 with a single regular price.
+Stock was unknown for all 18. The feed covers promotions, with no full catalogue,
+personal offers or reliable shelf availability. Ambiguous packs, price ranges
+for regular pricing, unrecognised restrictions and complex promotions cannot
+support a definitive cart price. Match exact products before using a group offer.
+Prices expire after 24 hours. Historical estimates use the highest regular price
+for the same pack and channel in the last 30 days plus 10%, with the basis retained.
+This buffer is a planning assumption. A line with no usable evidence blocks approval.
+
+For staples, an operator can use `npm run bea:import` with an ignored `.bea.json`
+array of verified BEA observations. Each record requires a numeric barcode string
+(`ean`), `name`, `brand`, `category`, `packSize`, `unit` (g or ml), `channel`
+(store or online), `regularOre` in öre, ISO `observedAt`, ICA `source` URL and
+short `evidence` description. Keep personal information out of evidence.
+Run `tests/bea.sql` on a migrated local stack to verify duplicate imports.
 
 ## Architecture and references
 

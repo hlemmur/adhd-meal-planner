@@ -64,3 +64,6 @@ verify_jwt = false
 
 [functions.telegram-worker]
 verify_jwt = false
+
+[functions.bea-refresh]
+verify_jwt = false

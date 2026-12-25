@@ -1,0 +1,271 @@
+export const beaUrl = "https://www.ica.se/erbjudanden/ica-kvantum-bea-livsmedel-1003686/";
+export type Channel = "store" | "online";
+export function verifiedPack(input: Record<string, unknown>): Observation {
+  const {
+    ean,
+    name,
+    brand,
+    category,
+    packSize,
+    unit,
+    channel,
+    regularOre,
+    observedAt,
+    source,
+    evidence,
+  } = input;
+  if (
+    typeof ean !== "string" || !/^\d{8,14}$/.test(ean) || typeof name !== "string" ||
+    !name.trim() ||
+    typeof brand !== "string" || typeof category !== "string" || typeof packSize !== "number" ||
+    !Number.isFinite(packSize) || packSize <= 0 ||
+    (unit !== "g" && unit !== "ml") || (channel !== "store" && channel !== "online") ||
+    typeof regularOre !== "number" || !Number.isSafeInteger(regularOre) || regularOre <= 0 ||
+    typeof observedAt !== "string" || !Number.isFinite(Date.parse(observedAt)) ||
+    Date.parse(observedAt) > Date.now() ||
+    typeof source !== "string" || !source.startsWith("https://www.ica.se/") ||
+    typeof evidence !== "string" || !evidence.trim()
+  ) {
+    throw Error("Invalid BEA pack evidence");
+  }
+  return {
+    id: "pack:" + ean + ":" + channel,
+    ean: [ean],
+    name,
+    brand,
+    category,
+    packSize,
+    unit,
+    channels: [channel],
+    regularOre,
+    observedAt,
+    source,
+    stock: "unknown",
+    validTo: "",
+    member: false,
+    selfScan: false,
+    bundle: 1,
+    bundleOre: regularOre,
+    limit: null,
+    conditions: [evidence],
+  };
+}
+export type Observation = {
+  id: string;
+  name: string;
+  brand: string;
+  category: string;
+  ean: string[];
+  source: string;
+  observedAt: string;
+  packSize: number;
+  unit: "g" | "ml";
+  channels: Channel[];
+  stock: "unknown" | "available" | "unavailable";
+  regularOre: number | null;
+  estimate?: boolean;
+  basis?: { observedAt: string; regularOre: number }[];
+  validTo: string;
+  member: boolean;
+  selfScan: boolean;
+  bundle: number;
+  bundleOre: number;
+  limit: number | null;
+  conditions: string[];
+};
+type Offer = {
+  id: string;
+  validTo: string;
+  condition: string;
+  restriction: string;
+  traits: string[];
+  category?: { articleGroupName: string };
+  eans?: { id: string }[];
+  details: {
+    name: string;
+    brand: string;
+    packageInformation: string;
+    mechanicInfo: string;
+    isSelfScan: boolean;
+    disclaimer: string;
+    customerInformation: string;
+  };
+  stores: {
+    storeMarketingName: string;
+    BMSStoreId: number;
+    regularPrice: string;
+    storeInd: boolean;
+    onlineInd: boolean;
+    ecomDisclaimer: string;
+  }[];
+  parsedMechanics: { type: string };
+};
+function ore(value: string) {
+  return /^\d+(,\d{1,2})?$/.test(value) ? Math.round(Number(value.replace(",", ".")) * 100) : 0;
+}
+export function parseBea(html: string, observedAt: string): Observation[] {
+  const raw = html.match(/<script>\s*window\.__INITIAL_DATA__\s*=\s*([\s\S]*?)<\/script>/)?.[1];
+  if (!raw || !Number.isFinite(Date.parse(observedAt))) throw Error("Invalid BEA response");
+  // ICA serializes undefined values. Replace only outside quoted strings, never evaluate scripts.
+  const start = raw.match(/"weeklyOffers"\s*:\s*\[/);
+  if (!start) throw Error("Missing BEA offers");
+  const array = raw.slice(start.index! + start[0].length - 1);
+  let depth = 0, end = 0;
+  for (const token of array.matchAll(/"(?:[^"\\]|\\.)*"|[\[\]]/g)) {
+    if (token[0] === "[") depth++;
+    if (token[0] === "]" && --depth === 0) {
+      end = token.index + 1;
+      break;
+    }
+  }
+  const offers: Offer[] = JSON.parse(
+    array.slice(0, end).replace(
+      /"(?:[^"\\]|\\.)*"|\bundefined\b/g,
+      (s) => s === "undefined" ? "null" : s,
+    ),
+  );
+  if (!Array.isArray(offers)) throw Error("Missing BEA offers");
+  const result: Observation[] = [];
+  for (const item of offers) {
+    const shop = item.stores?.find((s) =>
+      s.BMSStoreId === 1292 && s.storeMarketingName === "ICA Kvantum BEA Livsmedel"
+    );
+    const d = item.details;
+    if (["Hem & fritid", "Hälsa & skönhet"].includes(item.category?.articleGroupName ?? "")) {
+      continue;
+    }
+    if (
+      !shop || !d?.name || !item.id || !Array.isArray(item.traits) ||
+      typeof d.isSelfScan !== "boolean"
+    ) continue;
+    const pack = d.packageInformation?.match(/^(\d+(?:,\d+)?)\s*(g|kg|ml|cl|dl|l)$/i);
+    const price = d.mechanicInfo?.match(
+      /^(?:(\d+) för (\d+(?:,\d{1,2})?) kr|(\d+(?:,\d{1,2})?) kr\/st)$/,
+    );
+    const limit = item.restriction?.match(/^Max (\d+) köp\/hushåll$/);
+    const date = item.validTo?.match(/^(\d{4}-\d\d-\d\d)T00:00:00$/)?.[1];
+    if (
+      !pack || !price || !date || item.parsedMechanics?.type !== "Standard" || item.condition ||
+      item.restriction && !limit || d.disclaimer || d.customerInformation || shop.ecomDisclaimer
+    ) continue;
+    if (
+      item.traits.some((t) =>
+        !["Stammis", "Butiksunikt", "Klipp", "LokaltMasserbjudande"].includes(t)
+      )
+    ) continue;
+    const size = Number(pack[1]!.replace(",", ".")) *
+      ({ g: 1, kg: 1000, ml: 1, cl: 10, dl: 100, l: 1000 } as Record<string, number>)[
+        pack[2]!.toLowerCase()
+      ]!;
+    const bundleOre = ore(price[2] ?? price[3]!);
+    const bundle = Number(price[1] ?? 1);
+    if (
+      !size || !bundleOre || !bundle || !Number.isSafeInteger(bundleOre) ||
+      !Number.isSafeInteger(bundle) || limit && Number(limit[1]) < 1
+    ) continue;
+    const channels: Channel[] = [];
+    if (shop.storeInd === true) channels.push("store");
+    if (shop.onlineInd === true && !d.isSelfScan) channels.push("online");
+    if (!channels.length) continue;
+    result.push({
+      id: item.id,
+      name: d.name,
+      brand: d.brand,
+      category: item.category?.articleGroupName ?? "",
+      ean: item.eans?.map((e) => e.id) ?? [],
+      source: beaUrl,
+      observedAt,
+      packSize: size,
+      unit: pack[2]!.toLowerCase().endsWith("g") ? "g" : "ml",
+      channels,
+      stock: "unknown",
+      regularOre: ore(shop.regularPrice) || null,
+      validTo: date,
+      member: item.traits.includes("Stammis"),
+      selfScan: d.isSelfScan,
+      bundle,
+      bundleOre,
+      limit: limit ? Number(limit[1]) : null,
+      conditions: [...item.traits, item.restriction, d.mechanicInfo].filter(Boolean),
+    });
+  }
+  if (!result.length) throw Error("No usable BEA offers");
+  return result;
+}
+export type ShoppingContext = {
+  now: string;
+  shoppingDate: string;
+  channel: Channel;
+  member: boolean;
+  selfScan: boolean;
+  usedBundles?: number;
+};
+export async function refreshBea(
+  save: (items: Observation[]) => Promise<void>,
+  fetchPage: typeof fetch = fetch,
+  now?: string,
+) {
+  const response = await fetchPage(beaUrl, {
+    redirect: "error",
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) throw Error("BEA source unavailable");
+  const items = parseBea(await response.text(), now ?? new Date().toISOString());
+  await save(items);
+  return items;
+}
+
+// Use a single pack identity, never a promotional price or an estimate of an estimate.
+export function estimateFromHistory(
+  history: Observation[],
+  now: string,
+  channel: Channel,
+): Observation | null {
+  const rows = history.filter((i) => !i.estimate && i.channels.includes(channel))
+    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
+  const latest = rows[0];
+  if (!latest || latest.stock === "unavailable" || !latest.ean.length) return null;
+  const basis = rows.filter((i) => {
+    const age = Date.parse(now) - Date.parse(i.observedAt);
+    return age >= 0 && age <= 30 * 86400000 && i.regularOre && i.stock !== "unavailable" &&
+      i.packSize === latest.packSize && i.unit === latest.unit &&
+      i.ean.join() === latest.ean.join();
+  }).map((i) => ({ observedAt: i.observedAt, regularOre: i.regularOre! }));
+  if (!basis.length) return null;
+  return {
+    ...latest,
+    observedAt: now,
+    channels: [channel],
+    stock: "unknown",
+    estimate: true,
+    basis,
+    regularOre: Math.ceil(Math.max(...basis.map((b) => b.regularOre)) * 1.1),
+    conditions: ["Historical regular price + 10%"],
+  };
+}
+export function pricePacks(item: Observation, count: number, ctx: ShoppingContext) {
+  const age = Date.parse(ctx.now) - Date.parse(item.observedAt);
+  if (
+    !Number.isSafeInteger(count) || count <= 0 || !(age >= 0 && age <= 86400000) ||
+    !item.channels.includes(ctx.channel) || item.stock === "unavailable"
+  ) return null;
+  if (
+    !/^\d{4}-\d\d-\d\d$/.test(ctx.shoppingDate) || !Number.isSafeInteger(ctx.usedBundles ?? 0) ||
+    (ctx.usedBundles ?? 0) < 0
+  ) return null;
+  const eligible = !item.estimate && ctx.shoppingDate <= item.validTo &&
+    (!item.member || ctx.member) && (!item.selfScan || ctx.selfScan);
+  const max = item.limit === null ? Infinity : Math.max(0, item.limit - (ctx.usedBundles ?? 0));
+  const bundles = eligible ? Math.min(max, Math.floor(count / item.bundle)) : 0;
+  const remaining = count - bundles * item.bundle;
+  if (remaining && !item.regularOre) return null;
+  const total = bundles * item.bundleOre + remaining * (item.regularOre ?? 0);
+  if (!Number.isSafeInteger(total) || total <= 0) return null;
+  return {
+    ore: total,
+    bundles,
+    estimated: !!item.estimate,
+    source: item.source,
+    stock: item.stock,
+  };
+}
