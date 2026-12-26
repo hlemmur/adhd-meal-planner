@@ -4,10 +4,7 @@ import type { Profile } from "../supabase/functions/_shared/profile.ts";
 const profile: Profile = {
   store: "BEA",
   exclusions: ["poultry", "beef", "chicken", "kyckling", "nötfärs"],
-  preferences: [
-    "Pescatarian",
-    "Do not buy more frozen salmon until explicitly requested. Existing safe stock may be used.",
-  ],
+  preferences: ["Pescatarian"],
   equipment: ["stove", "oven", "blender"],
   cookingMinutes: 30,
   budgetSek: 700,
@@ -415,7 +412,7 @@ Deno.test("a low-carb potato tofu lunch is repaired onto live catalog targets", 
   validateDay(result.meals, profile, catalog);
 });
 
-Deno.test("repair does not add salmon to a chickpea meal that had no fish", async () => {
+Deno.test("repair prefers kvarg over salmon for a fish-free chickpea lunch", async () => {
   const day = [
     meal("breakfast", "Oat kvarg bowl", [
       { id: "slv:702", amount: 84 },
@@ -449,5 +446,8 @@ Deno.test("repair does not add salmon to a chickpea meal that had no fish", asyn
   const lunch = result.meals.find((item) => item.meal === "lunch")!;
   if (lunch.ingredients.some((entry) => entry.id === "slv:1255")) {
     throw Error("repair added salmon to a fish-free lunch");
+  }
+  if (!lunch.ingredients.some((entry) => entry.id === "label:kvarg")) {
+    throw Error("repair did not use kvarg for lunch protein");
   }
 });

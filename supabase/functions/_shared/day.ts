@@ -310,10 +310,20 @@ function addHelper(
   profile: Profile,
   predicate: (item: Ingredient) => boolean,
 ) {
+  const rank = (item: Ingredient) =>
+    item.proteinGroup === "dairy"
+      ? 0
+      : item.proteinGroup === "plant"
+      ? 1
+      : item.proteinGroup === "fish"
+      ? 3
+      : 2;
   const existing = recipe.ingredients
     .map((entry) => itemOf(catalog, entry.id))
     .filter((item): item is Ingredient => !!item && allowed(profile, item) && predicate(item))
-    .sort((a, b) => b.per100.protein - a.per100.protein || b.per100.carbs - a.per100.carbs)[0];
+    .sort((a, b) =>
+      rank(a) - rank(b) || b.per100.protein - a.per100.protein || b.per100.carbs - a.per100.carbs
+    )[0];
   if (existing) return existing;
   const item = allowedItems(profile, catalog)
     .filter(predicate)
@@ -321,7 +331,9 @@ function addHelper(
       !(avoidNewFish(profile) && candidate.proteinGroup === "fish" &&
         !recipeHasFish(recipe, catalog))
     )
-    .sort((a, b) => b.per100.protein - a.per100.protein || b.per100.carbs - a.per100.carbs)[0];
+    .sort((a, b) =>
+      rank(a) - rank(b) || b.per100.protein - a.per100.protein || b.per100.carbs - a.per100.carbs
+    )[0];
   if (!item || recipe.ingredients.some((entry) => entry.id === item.id)) {
     return item;
   }
@@ -352,7 +364,7 @@ function fitMeal(
       profile,
       (item) => item.proteinGroup === "dairy" && item.per100.protein >= 10,
     );
-    addHelper(recipe, catalog, profile, (item) => item.per100.protein >= 15);
+    addHelper(recipe, catalog, profile, (item) => item.per100.protein >= 10);
   }
   if (start.carbs < target.carbs * 0.85) {
     addHelper(recipe, catalog, profile, (item) => item.per100.carbs >= 50);
