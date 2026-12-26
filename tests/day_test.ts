@@ -65,7 +65,9 @@ Deno.test("a resumed repair uses the remaining attempt and persists a validated 
   throw Error("daily deviation accepted");
 });
 Deno.test("validate known quantities and independently reject diet, time and target violations", () => {
-  if (validateDay(day, profile, catalog)[0]?.nutrition.kcal !== 500) throw Error("wrong nutrition");
+  if (validateDay(day, profile, catalog)[0]?.nutrition.kcal !== 500) {
+    throw Error("wrong nutrition");
+  }
   for (
     const change of [
       { ingredients: [{ id: "fake", amount: 250 }] },
@@ -76,12 +78,118 @@ Deno.test("validate known quantities and independently reject diet, time and tar
     ]
   ) {
     try {
-      validateDay([{ ...day[0], ...change }, ...day.slice(1)], profile, catalog);
+      validateDay(
+        [{ ...day[0], ...change }, ...day.slice(1)],
+        profile,
+        catalog,
+      );
     } catch {
       continue;
     }
     throw Error("invalid meal accepted");
   }
+});
+Deno.test("pescatarian exclusions reject chicken and beef catalog items", () => {
+  const meatCatalog = [
+    catalog[0]!,
+    {
+      ...catalog[0]!,
+      id: "chicken",
+      name: "Chicken breast",
+      proteinGroup: "poultry",
+    },
+    {
+      ...catalog[0]!,
+      id: "beef",
+      name: "Beef mince",
+      proteinGroup: "beef",
+    },
+  ];
+  const pescatarian = {
+    ...profile,
+    exclusions: ["poultry", "beef"],
+  };
+  for (const id of ["chicken", "beef"]) {
+    try {
+      validateDay(
+        day.map((meal) => ({
+          ...meal,
+          ingredients: [{ id, amount: meal.ingredients[0]!.amount }],
+        })),
+        pescatarian,
+        meatCatalog,
+      );
+    } catch (error) {
+      if (String(error).includes("Unresolved or excluded ingredient")) continue;
+    }
+    throw Error(id + " accepted");
+  }
+  validateDay(day, pescatarian, meatCatalog);
+});
+Deno.test("repair does not add excluded chicken when a blocked dairy main needs a replacement", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+    {
+      ...catalog[0]!,
+      id: "chicken",
+      name: "Chicken breast",
+      proteinGroup: "poultry",
+      per100: { kcal: 104, protein: 23, carbs: 0, fat: 1 },
+    },
+  ];
+  const dairyOnly = day.map((meal) => ({
+    ...meal,
+    ingredients: [{ id: "milk", amount: Number(meal.ingredients[0]?.amount) }],
+  }));
+  const pescatarian = { ...profile, exclusions: ["poultry"] };
+  const result = await generateDay(
+    pescatarian,
+    mixedCatalog,
+    () => Promise.resolve(JSON.stringify(dairyOnly)),
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy"],
+  );
+  if (result.status !== "ready") throw Error("excluded chicken blocked repair");
+  if (
+    result.meals.some((meal) => meal.ingredients.some((item) => item.id === "chicken"))
+  ) {
+    throw Error("excluded chicken added");
+  }
+  validateDay(result.meals, pescatarian, mixedCatalog);
+});
+Deno.test("planner constraints omit excluded chicken and keep allowed fish", async () => {
+  const mixedCatalog = [
+    catalog[0]!,
+    {
+      ...catalog[0]!,
+      id: "chicken",
+      name: "Chicken breast",
+      proteinGroup: "poultry",
+    },
+    {
+      ...catalog[0]!,
+      id: "fish",
+      name: "Salmon",
+      proteinGroup: "fish",
+    },
+  ];
+  await generateDay(
+    { ...profile, exclusions: ["poultry"], preferences: ["Pescatarian"] },
+    mixedCatalog,
+    (prompt) => {
+      if (prompt.includes("chicken") || prompt.includes("Chicken breast")) {
+        throw Error("excluded chicken sent to planner");
+      }
+      if (!prompt.includes("fish") || !prompt.includes("Pescatarian")) {
+        throw Error("allowed fish or preference missing");
+      }
+      return Promise.resolve(JSON.stringify(day));
+    },
+    () => Promise.resolve(),
+  );
 });
 Deno.test("repair is bounded and quota exhaustion defers without another request", async () => {
   let calls = 0;
@@ -89,7 +197,9 @@ Deno.test("repair is bounded and quota exhaustion defers without another request
     calls++;
     return Promise.resolve("[]");
   }, () => Promise.resolve());
-  if (result.status !== "failed" || calls !== 3) throw Error("unbounded repair");
+  if (result.status !== "failed" || calls !== 3) {
+    throw Error("unbounded repair");
+  }
   const deferred = await generateDay(
     profile,
     catalog,
@@ -100,13 +210,19 @@ Deno.test("repair is bounded and quota exhaustion defers without another request
 });
 Deno.test("planner Gemini calls use low thinking for free-tier latency", async () => {
   if (plannerThinkingLevel !== "LOW") throw Error("thinking level");
-  const source = await Deno.readTextFile("supabase/functions/_shared/gemini.ts");
+  const source = await Deno.readTextFile(
+    "supabase/functions/_shared/gemini.ts",
+  );
   if (!source.includes("thinkingLevel: ThinkingLevel[plannerThinkingLevel]")) {
     throw Error("gemini thinking config");
   }
 });
 Deno.test("a repeated dish signature is repaired instead of published", async () => {
-  const variedCatalog = [...catalog, { ...catalog[0]!, id: "bean", name: "Bean" }];
+  const variedCatalog = [...catalog, {
+    ...catalog[0]!,
+    id: "bean",
+    name: "Bean",
+  }];
   const varied = day.map((meal) => ({
     ...meal,
     title: "Bean",
@@ -118,7 +234,9 @@ Deno.test("a repeated dish signature is repaired instead of published", async ()
     variedCatalog,
     (prompt) => {
       calls++;
-      if (!prompt.includes("avoidDishSignatures") || !prompt.includes("grain")) {
+      if (
+        !prompt.includes("avoidDishSignatures") || !prompt.includes("grain")
+      ) {
         throw Error("missing used signatures");
       }
       return Promise.resolve(JSON.stringify(calls === 1 ? day : varied));
@@ -155,7 +273,14 @@ Deno.test("a repeated consecutive protein group is repaired instead of published
     [],
     ["grain"],
   );
-  if (result.status !== "ready" || calls !== 2) throw Error("protein repeat accepted");
+  if (result.status !== "ready" || calls !== 1) {
+    throw Error("protein repeat accepted");
+  }
+  if (
+    result.meals.some((meal) => meal.ingredients.every((item) => item.id !== "bean"))
+  ) {
+    throw Error("protein main not repaired");
+  }
 });
 Deno.test("a repeated breakfast protein main is repaired by promoting another ingredient", async () => {
   const mixedCatalog = [
@@ -185,10 +310,116 @@ Deno.test("a repeated breakfast protein main is repaired by promoting another in
     [],
     ["dairy"],
   );
-  if (result.status !== "ready" || calls !== 1) throw Error("protein main not repaired");
+  if (result.status !== "ready" || calls !== 1) {
+    throw Error("protein main not repaired");
+  }
   const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
   const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
   if (main.id !== "grain") throw Error("dairy remained breakfast main");
+});
+Deno.test("a dairy-only breakfast gains a non-dairy main from the catalog", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+  ];
+  const dairyOnly = day.map((meal) => ({
+    ...meal,
+    ingredients: [{ id: "milk", amount: Number(meal.ingredients[0]?.amount) }],
+  }));
+  let calls = 0;
+  const result = await generateDay(
+    profile,
+    mixedCatalog,
+    () => {
+      calls++;
+      return Promise.resolve(JSON.stringify(dairyOnly));
+    },
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy"],
+  );
+  if (result.status !== "ready" || calls !== 1) {
+    throw Error("catalog main not added");
+  }
+  const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
+  const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  if (main.id !== "grain") throw Error("dairy remained breakfast main");
+});
+Deno.test("a blocked grain breakfast uses the highest-protein unused catalog group", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+    {
+      ...catalog[0]!,
+      id: "chicken",
+      name: "Chicken",
+      proteinGroup: "poultry",
+      per100: { kcal: 200, protein: 10, carbs: 25, fat: 6 },
+    },
+  ];
+  const dairyOnly = day.map((meal) => ({
+    ...meal,
+    ingredients: [{ id: "milk", amount: Number(meal.ingredients[0]?.amount) }],
+  }));
+  const result = await generateDay(
+    profile,
+    mixedCatalog,
+    () => Promise.resolve(JSON.stringify(dairyOnly)),
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy", "grain"],
+  );
+  if (result.status !== "ready") throw Error("high protein main missing");
+  const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
+  const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  if (main.id !== "chicken") throw Error("unused protein group not used");
+});
+Deno.test("portion repair keeps an unused protein main after scaling", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+    { ...catalog[0]!, id: "chicken", name: "Chicken", proteinGroup: "poultry" },
+  ];
+  const dairyMain = day.map((meal) => {
+    const amount = Number(meal.ingredients[0]?.amount);
+    return {
+      ...meal,
+      ingredients: meal.meal === "breakfast"
+        ? [
+          { id: "grain", amount: amount * 0.4 },
+          { id: "milk", amount: amount * 0.6 },
+        ]
+        : [{ id: "grain", amount }],
+    };
+  });
+  const result = await generateDay(
+    profile,
+    mixedCatalog,
+    () => Promise.resolve(JSON.stringify(dairyMain)),
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy"],
+  );
+  if (result.status !== "ready") throw Error("scaled protein main lost");
+  const breakfast = result.meals.find((meal) => meal.meal === "breakfast")!;
+  const main = breakfast.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  if (main.id === "milk") throw Error("dairy remained breakfast main");
+});
+Deno.test("overlong cooking steps are repaired without another model call", async () => {
+  const slow = structuredClone(day);
+  slow[0]!.steps[1]!.minutes = 30;
+  let calls = 0;
+  const result = await generateDay(profile, catalog, () => {
+    calls++;
+    return Promise.resolve(JSON.stringify(slow));
+  }, () => Promise.resolve());
+  if (result.status !== "ready" || calls !== 1) {
+    throw Error("cooking time not repaired");
+  }
+  validateDay(result.meals, profile, catalog);
 });
 Deno.test("out-of-tolerance portions are repaired without another model call", async () => {
   const over = structuredClone(day);
@@ -198,7 +429,9 @@ Deno.test("out-of-tolerance portions are repaired without another model call", a
     calls++;
     return Promise.resolve(JSON.stringify(over));
   }, () => Promise.resolve());
-  if (result.status !== "ready" || calls !== 1) throw Error("portion repair skipped");
+  if (result.status !== "ready" || calls !== 1) {
+    throw Error("portion repair skipped");
+  }
   validateDay(result.meals, profile, catalog);
 });
 Deno.test("a deadline error retries within the attempt budget", async () => {
@@ -217,11 +450,19 @@ Deno.test("a malformed first response is repaired without carrying private measu
   const result = await generateDay(
     {
       ...profile,
-      maintenance: { age: 37, weightKg: 71, heightCm: 172, sex: "male", activityFactor: 1.55 },
+      maintenance: {
+        age: 37,
+        weightKg: 71,
+        heightCm: 172,
+        sex: "male",
+        activityFactor: 1.55,
+      },
     },
     catalog,
     (prompt) => {
-      if (prompt.includes("weightKg") || prompt.includes("heightCm")) throw Error("private input");
+      if (prompt.includes("weightKg") || prompt.includes("heightCm")) {
+        throw Error("private input");
+      }
       calls++;
       return Promise.resolve(calls === 1 ? "invalid" : JSON.stringify(day));
     },
@@ -232,5 +473,27 @@ Deno.test("a malformed first response is repaired without carrying private measu
   );
   if (result.status !== "ready" || calls !== 2 || saved.join() !== "1,1,2,2") {
     throw Error("repair checkpoint");
+  }
+});
+Deno.test("a failed day saves the invalid recipe for replay", async () => {
+  const saved: { reason?: string; recipe?: unknown }[] = [];
+  const invalid = [{
+    meal: "breakfast",
+    title: "Broken",
+    cuisine: "test",
+    ingredients: [],
+  }];
+  const result = await generateDay(
+    profile,
+    catalog,
+    () => Promise.resolve(JSON.stringify(invalid)),
+    (state) => {
+      saved.push(state);
+      return Promise.resolve();
+    },
+  );
+  if (result.status !== "failed") throw Error("invalid day accepted");
+  if (!saved.some((state) => Array.isArray(state.recipe))) {
+    throw Error("invalid recipe not saved");
   }
 });
