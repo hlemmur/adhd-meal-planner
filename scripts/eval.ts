@@ -18,12 +18,17 @@ if (live) {
 }
 const report = runEval({ live, env });
 if (live && !report.reason) {
-  const liveRows = await (await import("./eval-live.ts")).runLiveEval(env);
-  report.days = liveRows.days;
-  report.weeks = liveRows.weeks;
-  report.pass = [...liveRows.days, ...liveRows.weeks, ...report.receipts].every((row) =>
-    row.outcome === "pass"
-  );
+  try {
+    const liveRows = await (await import("./eval-live.ts")).runLiveEval(env);
+    report.days = liveRows.days;
+    report.weeks = liveRows.weeks;
+    report.pass = [...liveRows.days, ...liveRows.weeks, ...report.receipts].every((row) =>
+      row.outcome === "pass"
+    );
+  } catch (error) {
+    report.pass = false;
+    report.reason = error instanceof Error ? error.message : "Live eval failed";
+  }
 }
 await Deno.mkdir("evals/results", { recursive: true });
 await Deno.writeTextFile(
