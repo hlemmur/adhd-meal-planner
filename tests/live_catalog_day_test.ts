@@ -92,6 +92,48 @@ const catalog: Ingredient[] = [
     fat: 0,
     carbs: 0.8,
   }),
+  food("slv:4457", "Potatis rå", "starch", {
+    kcal: 79,
+    protein: 1.7,
+    fat: 0.1,
+    carbs: 16.4,
+  }),
+  food("slv:289", "Morot", "vegetable", {
+    kcal: 36,
+    protein: 0.7,
+    fat: 0.2,
+    carbs: 6.6,
+  }),
+  food("slv:3815", "Kikärtor konserv. u. lag", "plant", {
+    kcal: 128,
+    protein: 7.5,
+    fat: 2.5,
+    carbs: 15.7,
+  }),
+  food("slv:845", "Pasta okokt", "grain", {
+    kcal: 358,
+    protein: 11.9,
+    fat: 1.3,
+    carbs: 71.5,
+  }),
+  food("slv:364", "Tomat", "vegetable", {
+    kcal: 18,
+    protein: 0.8,
+    fat: 0.1,
+    carbs: 2.6,
+  }),
+  food("slv:344", "Lök gul", "vegetable", {
+    kcal: 39,
+    protein: 1.2,
+    fat: 0.1,
+    carbs: 7.3,
+  }),
+  food("slv:339", "Gurka", "vegetable", {
+    kcal: 13,
+    protein: 0.8,
+    fat: 0.1,
+    carbs: 2.3,
+  }),
 ];
 
 const steps = [
@@ -199,7 +241,12 @@ Deno.test("a blocked dairy and grain breakfast uses fish or tofu on live catalog
       { id: "label:kvarg", amount: 50 },
     ]),
     lunch,
-    dinner,
+    meal("dinner", "Tofu rice dinner", [
+      { id: "slv:905", amount: 280 },
+      { id: "slv:2475", amount: 140 },
+      { id: "slv:326", amount: 80 },
+      { id: "slv:35", amount: 8 },
+    ]),
   ];
   const result = await generateDay(
     profile,
@@ -285,4 +332,82 @@ Deno.test("large five-ingredient portions cannot stall day repair", async () => 
   else if (result.status !== "failed") {
     throw Error("oversized dinner neither repaired nor failed");
   }
+});
+
+Deno.test("consecutive potato mains are repaired before a day is published", async () => {
+  const breakfast = meal("breakfast", "Oat kvarg bowl", [
+    { id: "slv:702", amount: 84 },
+    { id: "label:kvarg", amount: 83 },
+    { id: "slv:35", amount: 6 },
+  ]);
+  const potatoLunch = meal("lunch", "Potato chickpea hash", [
+    { id: "slv:4457", amount: 320 },
+    { id: "slv:3815", amount: 200 },
+    { id: "slv:289", amount: 100 },
+    { id: "slv:364", amount: 90 },
+    { id: "slv:344", amount: 50 },
+    { id: "slv:35", amount: 15 },
+    { id: "label:kvarg", amount: 80 },
+  ]);
+  const potatoDinner = meal("dinner", "Potato tofu mash", [
+    { id: "slv:4457", amount: 450 },
+    { id: "slv:905", amount: 230 },
+    { id: "slv:123", amount: 100 },
+    { id: "label:kvarg", amount: 120 },
+    { id: "slv:326", amount: 150 },
+    { id: "slv:344", amount: 60 },
+    { id: "slv:35", amount: 20 },
+    { id: "slv:2475", amount: 10 },
+  ]);
+  const result = await generateDay(
+    profile,
+    catalog,
+    () => Promise.resolve(JSON.stringify([breakfast, potatoLunch, potatoDinner])),
+    () => Promise.resolve(),
+  );
+  if (result.status !== "ready") {
+    throw Error("repeated potato mains were not repaired");
+  }
+  validateDay(result.meals, profile, catalog);
+  const mains = result.meals.map((item) =>
+    item.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b).id
+  );
+  if (mains[1] === mains[2]) throw Error("lunch and dinner still share a main");
+});
+
+Deno.test("a low-carb potato tofu lunch is repaired onto live catalog targets", async () => {
+  const day = [
+    meal("breakfast", "Oat kvarg bowl", [
+      { id: "slv:702", amount: 60 },
+      { id: "label:kvarg", amount: 100 },
+      { id: "slv:123", amount: 80 },
+      { id: "slv:35", amount: 6 },
+      { id: "slv:339", amount: 60 },
+    ]),
+    meal("lunch", "Potato tofu skillet", [
+      { id: "slv:4457", amount: 250 },
+      { id: "slv:905", amount: 220 },
+      { id: "slv:289", amount: 100 },
+      { id: "slv:326", amount: 120 },
+      { id: "slv:35", amount: 12 },
+    ]),
+    meal("dinner", "Salmon pasta", [
+      { id: "slv:845", amount: 120 },
+      { id: "slv:1255", amount: 110 },
+      { id: "slv:3815", amount: 110 },
+      { id: "slv:364", amount: 140 },
+      { id: "slv:344", amount: 60 },
+      { id: "slv:35", amount: 12 },
+    ]),
+  ];
+  const result = await generateDay(
+    profile,
+    catalog,
+    () => Promise.resolve(JSON.stringify(day)),
+    () => Promise.resolve(),
+  );
+  if (result.status !== "ready") {
+    throw Error("low-carb potato lunch was not repaired");
+  }
+  validateDay(result.meals, profile, catalog);
 });

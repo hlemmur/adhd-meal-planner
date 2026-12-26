@@ -85,6 +85,9 @@ export function planStoredWeek(
         const protein = input.catalog.find((item) => item.id === main?.id)?.proteinGroup;
         return protein ? [protein] : [];
       });
+      const lastMeal = previousMeals.at(-1);
+      const previousMain =
+        [...(lastMeal?.ingredients ?? [])].sort((a, b) => b.amount - a.amount)[0]?.id ?? "";
       return planDay(
         chat,
         run + ":" + attempt + ":" + index,
@@ -93,6 +96,7 @@ export function planStoredWeek(
         (prompt) => generate(JSON.stringify({ day: JSON.parse(prompt), week })),
         used,
         previousProteins,
+        previousMain,
       );
     },
   );
