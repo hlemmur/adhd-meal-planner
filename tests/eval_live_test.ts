@@ -1,4 +1,4 @@
-import { boundReached, liveDay } from "../scripts/eval-helpers.ts";
+import { boundReached, liveDay, weekConstraints } from "../scripts/eval-helpers.ts";
 import { generateDay } from "../supabase/functions/_shared/day.ts";
 
 const profile = {
@@ -34,6 +34,28 @@ Deno.test("live eval records generation outages as failed days", async () => {
   if (result.status !== "failed") throw Error("outage crashed live eval");
 });
 
+Deno.test("live weekly eval carries used dish signatures into the next day", () => {
+  const constraints = weekConstraints(
+    JSON.stringify({
+      previousMeals: [
+        { ingredients: [{ id: "food1", amount: 200 }, { id: "food0", amount: 50 }] },
+        { ingredients: [{ id: "food2", amount: 180 }] },
+      ],
+    }),
+    [
+      { id: "food0", proteinGroup: "grain" },
+      { id: "food1", proteinGroup: "plant" },
+      { id: "food2", proteinGroup: "fish" },
+    ],
+  );
+  if (constraints.used.join() !== "food0|food1,food2") {
+    throw Error("missing used dish signatures");
+  }
+  if (constraints.previousMain !== "food2") throw Error("missing previous main");
+  if (!constraints.previousProteins.includes("fish")) {
+    throw Error("missing previous protein group");
+  }
+});
 Deno.test("planner still treats quota errors as deferred", async () => {
   const result = await generateDay(
     profile,
