@@ -80,11 +80,23 @@ export function planStoredWeek(
       const used = previousMeals.map((meal) =>
         (meal.ingredients ?? []).map((item) => item.id).sort().join("|")
       );
-      const previousProteins = previousMeals.slice(-3).flatMap((meal) => {
-        const main = [...(meal.ingredients ?? [])].sort((a, b) => b.amount - a.amount)[0];
-        const protein = input.catalog.find((item) => item.id === main?.id)?.proteinGroup;
-        return protein ? [protein] : [];
-      });
+      const previousProteins = [
+        ...new Set(
+          previousMeals.slice(-3).flatMap((meal) => {
+            const ingredients = meal.ingredients ?? [];
+            const main = [...ingredients].sort((a, b) => b.amount - a.amount)[0];
+            return ingredients.flatMap((item) => {
+              const protein = input.catalog.find((entry) => entry.id === item.id)
+                ?.proteinGroup;
+              const rotating = protein === "fish" || protein === "plant" ||
+                protein === "poultry" || protein === "beef";
+              return protein && (item.id === main?.id || (rotating && item.amount >= 40))
+                ? [protein]
+                : [];
+            });
+          }),
+        ),
+      ];
       const lastMeal = previousMeals.at(-1);
       const previousMain =
         [...(lastMeal?.ingredients ?? [])].sort((a, b) => b.amount - a.amount)[0]?.id ?? "";

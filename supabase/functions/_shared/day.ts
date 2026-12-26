@@ -129,6 +129,22 @@ function rejectRepeats(meals: Meal[], used: string[]) {
   }
   return meals;
 }
+function mealProteins(
+  meal: { ingredients: { id: string; amount: number }[] },
+  catalog: Ingredient[],
+) {
+  const groups = new Set<string>();
+  const main = meal.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  for (const entry of meal.ingredients) {
+    const protein = catalog.find((item) => item.id === entry.id)?.proteinGroup;
+    const rotating = protein === "fish" || protein === "plant" ||
+      protein === "poultry" || protein === "beef";
+    if (protein && (entry.id === main.id || (rotating && entry.amount >= 40))) {
+      groups.add(protein);
+    }
+  }
+  return groups;
+}
 function rejectProteins(
   meals: Meal[],
   catalog: Ingredient[],
@@ -136,11 +152,30 @@ function rejectProteins(
 ) {
   if (!previous.length) return meals;
   for (const meal of meals) {
-    const main = meal.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
-    const protein = catalog.find((item) => item.id === main.id)?.proteinGroup;
-    if (protein && previous.includes(protein)) throw Error("Repeated protein");
+    if ([...mealProteins(meal, catalog)].some((protein) => previous.includes(protein))) {
+      throw Error("Repeated protein");
+    }
   }
   return meals;
+}
+function stripBlockedProteins(
+  recipes: Recipe[],
+  catalog: Ingredient[],
+  previous: string[],
+) {
+  if (!previous.length) return recipes;
+  for (const recipe of recipes) {
+    if (!Array.isArray(recipe.ingredients)) continue;
+    if (!recipe.ingredients.length) continue;
+    const main = mainEntry(recipe);
+    recipe.ingredients = recipe.ingredients.filter((entry) => {
+      const protein = itemOf(catalog, entry.id)?.proteinGroup;
+      const rotating = protein === "fish" || protein === "plant" ||
+        protein === "poultry" || protein === "beef";
+      return entry.id === main.id || !rotating || !previous.includes(protein ?? "");
+    });
+  }
+  return recipes;
 }
 function unblockedMain(
   catalog: Ingredient[],
@@ -719,7 +754,11 @@ export async function generateDay(
           separateMains(
             fitDay(
               separateMains(
-                repairCookingTime(parsed, profile) as Recipe[],
+                stripBlockedProteins(
+                  repairCookingTime(parsed, profile) as Recipe[],
+                  catalog,
+                  previousProteins,
+                ),
                 catalog,
                 profile,
                 previousProteins,

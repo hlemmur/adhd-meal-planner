@@ -412,6 +412,49 @@ Deno.test("a low-carb potato tofu lunch is repaired onto live catalog targets", 
   validateDay(result.meals, profile, catalog);
 });
 
+Deno.test("a chickpea lunch cannot keep salmon after the previous day used fish", async () => {
+  const day = [
+    meal("breakfast", "Oat kvarg bowl", [
+      { id: "slv:702", amount: 84 },
+      { id: "label:kvarg", amount: 83 },
+      { id: "slv:35", amount: 6 },
+    ]),
+    meal("lunch", "Chickpea pasta with salmon", [
+      { id: "slv:845", amount: 90 },
+      { id: "slv:3815", amount: 180 },
+      { id: "slv:1255", amount: 50 },
+      { id: "slv:364", amount: 80 },
+      { id: "slv:35", amount: 8 },
+    ]),
+    meal("dinner", "Tofu potato plate", [
+      { id: "slv:905", amount: 260 },
+      { id: "slv:4457", amount: 280 },
+      { id: "slv:326", amount: 80 },
+      { id: "slv:35", amount: 10 },
+    ]),
+  ];
+  const result = await generateDay(
+    profile,
+    catalog,
+    () => Promise.resolve(JSON.stringify(day)),
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["fish"],
+  );
+  if (result.status !== "ready") {
+    throw Error("salmon side after a fish day was not repaired");
+  }
+  validateDay(result.meals, profile, catalog);
+  if (
+    result.meals.some((item) =>
+      item.ingredients.some((entry) => entry.id === "slv:1255" && entry.amount >= 40)
+    )
+  ) {
+    throw Error("fish repeated on the next day");
+  }
+});
+
 Deno.test("repair prefers kvarg over salmon for a fish-free chickpea lunch", async () => {
   const day = [
     meal("breakfast", "Oat kvarg bowl", [
