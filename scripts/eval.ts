@@ -1,3 +1,4 @@
+import { weeklyProfiles } from "../evals/cases.ts";
 import { runEval } from "../evals/score.ts";
 import { validateConfiguration } from "../supabase/functions/_shared/config.ts";
 
@@ -22,9 +23,15 @@ if (live && !report.reason) {
     const liveRows = await (await import("./eval-live.ts")).runLiveEval(env);
     report.days = liveRows.days;
     report.weeks = liveRows.weeks;
+    const feasibleIds = new Set(
+      weeklyProfiles.filter((entry) => entry.feasible).map((entry) => entry.id),
+    );
+    const feasible = liveRows.weeks.filter((row) => feasibleIds.has(row.id.split(":")[0]!));
+    const publishedFeasible = feasible.filter((row) => row.published && row.outcome === "pass");
+    report.feasibleRate = feasible.length ? publishedFeasible.length / feasible.length : 0;
     report.pass = [...liveRows.days, ...liveRows.weeks, ...report.receipts].every((row) =>
       row.outcome === "pass"
-    );
+    ) && report.feasibleRate >= 0.8;
   } catch (error) {
     report.pass = false;
     report.reason = error instanceof Error ? error.message : "Live eval failed";

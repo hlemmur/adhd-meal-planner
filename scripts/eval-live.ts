@@ -2,7 +2,7 @@ import { geminiGenerator } from "../supabase/functions/_shared/gemini.ts";
 import { generateWeek } from "../supabase/functions/_shared/week.ts";
 import { dayCases, weeklyProfiles } from "../evals/cases.ts";
 import { type Score, scoreDayCase, scoreWeeklyCase } from "../evals/score.ts";
-import { boundReached, liveDay } from "./eval-helpers.ts";
+import { boundReached, liveDay, weekConstraints } from "./eval-helpers.ts";
 
 export async function runLiveEval(env: Record<string, string | undefined>) {
   const generate = boundedGenerator(env);
@@ -42,8 +42,16 @@ export async function runLiveEval(env: Record<string, string | undefined>) {
             selfScan: false,
           },
         },
-        async () => {
-          const day = await liveDay(entry.profile, entry.catalog, generate);
+        async (_index, history) => {
+          const constraints = weekConstraints(history, entry.catalog);
+          const day = await liveDay(
+            entry.profile,
+            entry.catalog,
+            generate,
+            constraints.used,
+            constraints.previousProteins,
+            constraints.previousMain,
+          );
           return day.status === "ready"
             ? { status: "ready" as const, meals: day.meals }
             : day.status === "deferred"
@@ -63,7 +71,7 @@ export async function runLiveEval(env: Record<string, string | undefined>) {
           kind: "refuse",
           outcome: "fail",
           published: false,
-          reason: result.status,
+          reason: result.status === "failed" ? result.reason : result.status,
           ms: Date.now() - started,
         });
       }
