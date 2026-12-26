@@ -3,6 +3,37 @@ import { generateDay } from "../supabase/functions/_shared/day.ts";
 import { runLiveEval } from "../scripts/eval-live.ts";
 import { dayCases, weeklyProfiles } from "../evals/cases.ts";
 import { summarize } from "../evals/score.ts";
+Deno.test("bounded runs resume at the next unfinished day without replaying successful model calls", async () => {
+  const outputs = [
+    ...dayCases.filter((c) => c.expect === "success").map((c) => c.output),
+    ...weeklyProfiles.flatMap((c) => [...c.days, ...c.days]),
+  ];
+  let calls = 0;
+  const model = () => Promise.resolve(JSON.stringify(outputs[calls++]));
+  const first = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "40" }, model);
+  if (calls !== 40 || !first.pending || first.weeks.filter((c) => c.published).length !== 5) {
+    throw Error("partial run");
+  }
+  const resumed = await runLiveEval(
+    { EVAL_MAX_MODEL_CALLS: "40" },
+    model,
+    JSON.parse(JSON.stringify(first)),
+  );
+  if (
+    Number(calls) !== 73 || resumed.pending ||
+    resumed.weeks.filter((c) => c.published).length !== 10
+  ) throw Error("replayed partial week");
+});
+Deno.test("quota exhaustion stops the batch immediately and preserves the partial result", async () => {
+  let calls = 0;
+  const result = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "40" }, () => {
+    calls++;
+    return Promise.reject({ status: 429 });
+  });
+  if (calls !== 1 || !result.pending || result.weeks.some((c) => c.published)) {
+    throw Error("quota loop");
+  }
+});
 Deno.test("full runner uses ten independent weekly runs and rejects incomplete or deferred evidence", async () => {
   const outputs = [
     ...dayCases.filter((c) => c.expect === "success").map((c) => c.output),
@@ -36,7 +67,7 @@ Deno.test("full runner uses ten independent weekly runs and rejects incomplete o
   if (score().pass) throw Error("deferred pass");
   calls = 0;
   const limited = await run(10);
-  if (calls !== 10 || !limited.weeks.some((r) => r.deferred)) throw Error("quota");
+  if (calls !== 10 || !limited.pending) throw Error("quota");
 });
 
 const profile = {

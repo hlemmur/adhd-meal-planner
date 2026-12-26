@@ -52,6 +52,21 @@ Deno.test("two-page BEA PDF and matching Telegram JPEG pass the upload boundary"
     if (corrected.issues.length || corrected.lots.length !== 3) throw Error("incorrect purchase");
   }
 });
+Deno.test("before a first plan, a receipt uses the imported catalogue and still requires confirmation", async () => {
+  const catalog = [{ id: "rice", name: "Rice", unit: "g" }];
+  const result = await purchaseReview(
+    { photo: [{ file_id: "sample" }] },
+    "2026-01-04",
+    undefined,
+    () => Promise.resolve(new Uint8Array([255, 216])),
+    () => Promise.resolve(JSON.stringify(receipt)),
+    () => Promise.resolve("pending"),
+    catalog,
+  );
+  if (result.confirm !== "purchase:pending" || result.text.includes("Planned:")) {
+    throw Error("first receipt");
+  }
+});
 Deno.test("manual entry and photo require confirmation, unreadable content never stages", async () => {
   const pending = [];
   const stage = () => {

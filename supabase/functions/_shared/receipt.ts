@@ -125,6 +125,7 @@ export async function purchaseReview(
   stage: (
     details: { key: string; date: string; lots: unknown[]; foodOre: number },
   ) => Promise<string>,
+  catalog = state?.catalog,
 ): Promise<{ text: string; confirm?: string }> {
   const cart = state?.plan.cart.map((c) => ({ id: c.id, name: c.pack.name, ore: c.ore })) ?? [];
   let receipt: Receipt, review: ReturnType<typeof reviewReceipt>;
@@ -143,7 +144,7 @@ export async function purchaseReview(
     ) throw Error("Invalid date");
     for (const line of receipt.lines) {
       if (line.kind === "nonfood") continue;
-      const candidates = state?.catalog.filter((c) =>
+      const candidates = catalog?.filter((c) =>
         c.name.toLowerCase() === line.name.toLowerCase() || c.id === line.ingredient
       ) ?? [];
       if (candidates.length === 1 && candidates[0]!.unit === line.unit) {
