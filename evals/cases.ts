@@ -4,7 +4,7 @@ import type { Receipt } from "../supabase/functions/_shared/receipt.ts";
 import { nutritionTargets } from "../supabase/functions/_shared/nutrition.ts";
 import type { Product, WeekInput } from "../supabase/functions/_shared/week.ts";
 
-export const promptVersion = "eval-v3";
+export const promptVersion = "eval-v4";
 const schedule = {
   sunday: "10:00",
   thursday: "11:00",

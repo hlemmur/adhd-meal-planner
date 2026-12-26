@@ -48,9 +48,10 @@ if (live) {
   const started = Date.now();
   const prior = await Deno.readTextFile(path).then((t) => JSON.parse(t)).catch(() => null);
   if (
-    prior?.pending && (prior.model !== env.GEMINI_MODEL || prior.promptVersion !== promptVersion)
+    prior?.pending && !Deno.args.includes("--new-run") &&
+    (prior.model !== env.GEMINI_MODEL || prior.promptVersion !== promptVersion)
   ) throw Error("Pending run uses a different model or prompt version");
-  const previous = prior?.pending ? prior : undefined;
+  const previous = prior?.pending && !Deno.args.includes("--new-run") ? prior : undefined;
   try {
     const rows = await (await import("./eval-live.ts")).runLiveEval(env, undefined, previous);
     report = {

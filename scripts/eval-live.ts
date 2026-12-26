@@ -1,5 +1,5 @@
 import type { MealGenerator, Progress } from "../supabase/functions/_shared/day.ts";
-import { generateWeek } from "../supabase/functions/_shared/week.ts";
+import { buildLayout, writeWeek } from "../supabase/functions/_shared/layout.ts";
 import { dayCases, refusalCases, weeklyProfiles } from "../evals/cases.ts";
 import { type Score, scoreDayCase, scoreWeeklyCase } from "../evals/score.ts";
 import { boundReached, liveDay } from "./eval-helpers.ts";
@@ -71,25 +71,10 @@ export async function runLiveEval(
       const id = entry.id + ":" + run;
       if (weeks.some((r) => r.id === id)) continue;
       const started = Date.now();
-      const result = await generateWeek(
-        entry,
-        async (_index, _history, _attempt, limits) => {
-          const key = id + ":" + _attempt + ":" + _index;
-          const day = await liveDay(
-            entry.profile,
-            entry.catalog,
-            generate,
-            limits,
-            pending[key],
-            save(key),
-          );
-          return day.status === "ready"
-            ? { status: "ready" as const, meals: day.meals }
-            : day.status === "deferred"
-            ? { status: "deferred" as const }
-            : { status: "failed" as const, reason: day.reason };
-        },
-      );
+      const layout = buildLayout(entry);
+      const result = layout
+        ? await writeWeek(entry, layout, generate)
+        : { status: "failed" as const, reason: "No feasible selection" };
       if (result.status === "deferred") return finish(true);
       pending = {};
       if (result.status === "ready") {

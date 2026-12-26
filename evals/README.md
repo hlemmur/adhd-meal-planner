@@ -14,9 +14,10 @@ at least eight valid weeks, no deferred calls, all day and receipt checks, and
 the [human review](human-review.md). Day refusals and receipt checks use fixed
 inputs. Only feasible day and week generation calls the model.
 
-The minimum is 73 calls (three day cases and ten weeks of seven days).
+The minimum is 13 calls (three day cases and ten week requests).
 Allow extra calls for repairs and alternate baskets only within verified free quota.
 The runner is serial. Each invocation respects the configured cap. Run it again
 when free quota is available to resume a pending batch with the same model and
 prompt version. Partial runs cannot pass. The final report includes cumulative calls.
+Use `npm run eval:live -- --new-run` to start a fresh run after changing the prompt.
 Offline results go to `offline.json`. Live results go to `latest.json`.
