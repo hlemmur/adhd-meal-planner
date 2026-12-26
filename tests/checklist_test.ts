@@ -1,4 +1,22 @@
 import { deliver, render } from "../supabase/functions/_shared/checklist.ts";
+import { drain } from "../supabase/functions/telegram/worker.ts";
+Deno.test("the Telegram worker sends one list and acknowledges a read-only shopping request", async () => {
+  const calls: string[] = [];
+  const sent: Record<string, unknown>[] = [];
+  await drain((name) => {
+    calls.push(name);
+    return Promise.resolve(
+      name === "claim_update" ? { id: 1, lease: "test", view: "shopping", state } : null,
+    );
+  }, (body) => {
+    sent.push(body);
+    return Promise.resolve();
+  });
+  if (
+    calls.join() !== "claim_update,finish_update" || sent.length !== 1 || sent[0]?.reply_markup ||
+    sent[0]?.parse_mode !== "HTML"
+  ) throw Error("shopping request");
+});
 const plan = {
   start: "2026-01-05",
   cartOre: 2500,
@@ -53,18 +71,88 @@ Deno.test("long recipes keep the action on the last message and allow a specific
     throw Error("select meal");
   }
 });
-Deno.test("shopping state shows a checked line, running subtotal and uncertainty", () => {
-  const output = render(state, "shopping");
-  const text = output.map((x) => x.text).join("\n");
+Deno.test("a typical basket fits one formatted message with no collection controls", () => {
+  const cart = Array.from(
+    { length: 18 },
+    (_, i) => ({
+      ...plan.cart[0]!,
+      id: String(i),
+      packs: 2,
+      pack: {
+        ...plan.cart[0]!.pack,
+        name: "Rice & <beans> " + i,
+        category: i % 2 ? "Pantry" : "Fresh",
+      },
+    }),
+  );
+  const output = render({
+    ...state,
+    plan: { ...plan, cart, cartOre: 45000, spentOre: 5000, remainingOre: 10000 },
+  }, "shopping");
+  const message = output[0]!;
+  const text = message.text!;
   if (
-    !text.includes("1/1") || !text.includes("25.00") || !text.includes("<s>") ||
-    !text.includes("estimated") || !text.includes("unknown")
-  ) throw Error("missing shopping information");
+    output.length !== 1 || message.parse_mode !== "HTML" || message.reply_markup ||
+    text.includes("collected") || text.includes("<s>")
+  ) throw Error("cluttered list");
+  for (
+    const part of [
+      "<b>Pantry</b>",
+      "<b>Fresh</b>",
+      "Rice &amp; &lt;beans&gt;",
+      "2 × 500 g",
+      "25.00 SEK",
+      "estimated",
+      "unknown",
+      "450.00 SEK",
+      "50.00 SEK",
+      "100.00 SEK",
+      "receipt",
+    ]
+  ) if (!text.includes(part)) throw Error(part);
+  if (text.split("<b>Pantry</b>").length !== 2) throw Error("repeated department");
+});
+Deno.test("long baskets split on complete rows with escaped headings and one purchase hint", () => {
+  const cart = Array.from(
+    { length: 80 },
+    (_, i) => ({
+      ...plan.cart[0]!,
+      id: String(i),
+      pack: { ...plan.cart[0]!.pack, name: "Item " + i + " & ".repeat(20), category: "A < B" },
+    }),
+  );
+  const output = render({ ...state, plan: { ...plan, cart, cartOre: 200000 } }, "shopping");
+  if (
+    output.length < 2 ||
+    output.some((m) =>
+      m.text!.length > 4096 || !m.text!.includes("<b>A &lt; B</b>") || m.reply_markup
+    )
+  ) throw Error("broken message");
+  const text = output.map((m) => m.text).join("\n");
+  if (text.split("receipt").length !== 2 || text.split("• Item").length !== 81) {
+    throw Error("lost rows");
+  }
+});
+Deno.test("proposal keeps plan buttons only and empty baskets skip the purchase prompt", () => {
+  const proposal = render(state, "proposal");
+  if (proposal.length !== 2 || !proposal[0]?.reply_markup || proposal[1]?.reply_markup) {
+    throw Error("proposal controls");
+  }
+  const empty = render({ ...state, plan: { ...plan, cart: [], cartOre: 0 } }, "shopping")[0]!.text!;
+  if (!empty.includes("Shopping can wait") || empty.includes("receipt")) throw Error("empty cart");
 });
 Deno.test("unknown prices flag incomplete totals", () => {
   const missing = { ...state, plan: { ...plan, cart: [{ ...plan.cart[0]!, ore: NaN }] } };
   if (!render(missing, "shopping")[0]?.text?.includes("Incomplete")) {
     throw Error("misleading total");
+  }
+});
+Deno.test("only applied offers display a validity date", () => {
+  const item = { ...plan.cart[0]!, estimated: false, bundles: 1 };
+  const list = (bundles: number) =>
+    render({ ...state, plan: { ...plan, cart: [{ ...item, bundles }] } }, "shopping")[0]!.text!;
+  if (!list(1).includes("offer through 2026-01-05") || list(0).includes("offer through")) {
+    throw Error("misleading discount");
   }
 });
 Deno.test("a failed reference photo preserves the complete recipe", async () => {
