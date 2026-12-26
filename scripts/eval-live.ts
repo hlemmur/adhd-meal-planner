@@ -1,20 +1,15 @@
-import { generateDay } from "../supabase/functions/_shared/day.ts";
 import { geminiGenerator } from "../supabase/functions/_shared/gemini.ts";
 import { generateWeek } from "../supabase/functions/_shared/week.ts";
 import { dayCases, weeklyProfiles } from "../evals/cases.ts";
 import { type Score, scoreDayCase, scoreWeeklyCase } from "../evals/score.ts";
+import { boundReached, liveDay } from "./eval-helpers.ts";
 
 export async function runLiveEval(env: Record<string, string | undefined>) {
   const generate = boundedGenerator(env);
   const days: Score[] = [];
   for (const entry of dayCases.filter((c) => c.expect === "success")) {
     const started = Date.now();
-    const result = await generateDay(
-      entry.profile,
-      entry.catalog,
-      generate,
-      () => Promise.resolve(),
-    );
+    const result = await liveDay(entry.profile, entry.catalog, generate);
     days.push({
       id: entry.id,
       kind: result.status === "ready" ? "success" : "refuse",
@@ -48,12 +43,7 @@ export async function runLiveEval(env: Record<string, string | undefined>) {
           },
         },
         async () => {
-          const day = await generateDay(
-            entry.profile,
-            entry.catalog,
-            generate,
-            () => Promise.resolve(),
-          );
+          const day = await liveDay(entry.profile, entry.catalog, generate);
           return day.status === "ready"
             ? { status: "ready" as const, meals: day.meals }
             : day.status === "deferred"
@@ -81,12 +71,13 @@ export async function runLiveEval(env: Record<string, string | undefined>) {
   }
   return { days, weeks };
 }
-function boundedGenerator(env: Record<string, string | undefined>) {
+export function boundedGenerator(env: Record<string, string | undefined>) {
   const max = Number(env.EVAL_MAX_MODEL_CALLS ?? "40");
   let used = 0;
   const generate = geminiGenerator(env.GEMINI_API_KEY ?? "", env.GEMINI_MODEL ?? "");
   return (prompt: string) => {
-    if (used >= max) return Promise.reject(Error("Eval quota bound reached"));
+    const bound = boundReached(used, max);
+    if (bound) return Promise.reject(bound);
     used++;
     return generate(prompt);
   };
