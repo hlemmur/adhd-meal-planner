@@ -145,6 +145,19 @@ function mealProteins(
   }
   return groups;
 }
+function rejectFishCap(
+  meals: { ingredients: { id: string; amount: number }[] }[],
+  catalog: Ingredient[],
+) {
+  if (
+    meals.some((meal) =>
+      meal.ingredients.some((entry) =>
+        itemOf(catalog, entry.id)?.proteinGroup === "fish" && entry.amount > 140
+      )
+    )
+  ) throw Error("Salmon portion exceeded");
+  return meals;
+}
 function rejectProteins(
   meals: Meal[],
   catalog: Ingredient[],
@@ -616,6 +629,13 @@ function searchFit(
     entry.amount = original[index]!.amount;
   }
 }
+function capFish(recipe: Recipe, catalog: Ingredient[]) {
+  for (const entry of recipe.ingredients) {
+    if (itemOf(catalog, entry.id)?.proteinGroup === "fish" && entry.amount > 140) {
+      entry.amount = 140;
+    }
+  }
+}
 function fitDay(
   input: unknown,
   profile: Profile,
@@ -628,7 +648,9 @@ function fitDay(
     if (!Array.isArray(recipe.ingredients) || !recipe.ingredients.length) {
       continue;
     }
+    capFish(recipe, catalog);
     fitMeal(recipe, profile, catalog, previous);
+    capFish(recipe, catalog);
   }
   return recipes;
 }
@@ -673,16 +695,19 @@ export async function generateDay(
     try {
       return {
         status: "ready" as const,
-        meals: rejectMains(
-          rejectProteins(
-            rejectRepeats(validateDay(previous.meals, profile, catalog), used),
+        meals: rejectFishCap(
+          rejectMains(
+            rejectProteins(
+              rejectRepeats(validateDay(previous.meals, profile, catalog), used),
+              catalog,
+              previousProteins,
+            ),
             catalog,
+            profile,
             previousProteins,
+            previousMain,
           ),
           catalog,
-          profile,
-          previousProteins,
-          previousMain,
         ) as Meal[],
       };
     } catch (e) {
@@ -731,16 +756,19 @@ export async function generateDay(
     try {
       parsed = JSON.parse(response);
       try {
-        meals = rejectMains(
-          rejectProteins(
-            rejectRepeats(validateDay(parsed, profile, catalog), used),
+        meals = rejectFishCap(
+          rejectMains(
+            rejectProteins(
+              rejectRepeats(validateDay(parsed, profile, catalog), used),
+              catalog,
+              previousProteins,
+            ),
             catalog,
+            profile,
             previousProteins,
+            previousMain,
           ),
           catalog,
-          profile,
-          previousProteins,
-          previousMain,
         ) as Meal[];
       } catch (e) {
         if (
@@ -748,6 +776,7 @@ export async function generateDay(
           !(e.message.includes("outside tolerance") ||
             e.message === "Repeated protein" ||
             e.message === "Repeated main ingredient" ||
+            e.message === "Salmon portion exceeded" ||
             e.message === "Cooking time exceeded")
         ) throw e;
         const repaired = fitDay(
@@ -777,16 +806,19 @@ export async function generateDay(
           catalog,
           previousProteins,
         );
-        meals = rejectMains(
-          rejectProteins(
-            rejectRepeats(validateDay(repaired, profile, catalog), used),
+        meals = rejectFishCap(
+          rejectMains(
+            rejectProteins(
+              rejectRepeats(validateDay(repaired, profile, catalog), used),
+              catalog,
+              previousProteins,
+            ),
             catalog,
+            profile,
             previousProteins,
+            previousMain,
           ),
           catalog,
-          profile,
-          previousProteins,
-          previousMain,
         ) as Meal[];
       }
     } catch (e) {

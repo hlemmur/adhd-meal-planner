@@ -455,6 +455,34 @@ Deno.test("a chickpea lunch cannot keep salmon after the previous day used fish"
   }
 });
 
+Deno.test("a repaired salmon dinner keeps salmon within one weekly pack", async () => {
+  const day = [
+    meal("breakfast", "Oat kvarg bowl", [
+      { id: "slv:702", amount: 84 },
+      { id: "label:kvarg", amount: 83 },
+      { id: "slv:35", amount: 6 },
+    ]),
+    lunch,
+    meal("dinner", "Salmon rice plate", [
+      { id: "slv:1255", amount: 180 },
+      { id: "slv:2475", amount: 140 },
+      { id: "slv:326", amount: 80 },
+      { id: "slv:35", amount: 8 },
+    ]),
+  ];
+  const result = await generateDay(
+    profile,
+    catalog,
+    () => Promise.resolve(JSON.stringify(day)),
+    () => Promise.resolve(),
+  );
+  if (result.status !== "ready") throw Error("salmon dinner was not repaired");
+  validateDay(result.meals, profile, catalog);
+  const dinner = result.meals.find((item) => item.meal === "dinner")!;
+  const salmon = dinner.ingredients.find((entry) => entry.id === "slv:1255")?.amount ?? 0;
+  if (salmon > 140) throw Error("salmon portion exceeded 140g");
+});
+
 Deno.test("repair prefers kvarg over salmon for a fish-free chickpea lunch", async () => {
   const day = [
     meal("breakfast", "Oat kvarg bowl", [
