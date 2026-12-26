@@ -43,6 +43,28 @@ Deno.test("worker answers an inline button press before finishing the job", asyn
   );
   if (answered.join() !== "cb-1") throw Error("callback query was not answered");
 });
+Deno.test("worker finishes a button job even if Telegram already expired the callback", async () => {
+  const job = {
+    id: 3,
+    lease: "expired",
+    text: "Inventory approved.",
+    callback: "cb-old",
+  };
+  let finished = 0;
+  const rpc = (name: string) => {
+    if (name === "claim_update") return Promise.resolve(job);
+    finished++;
+    return Promise.resolve(null);
+  };
+  await drain(
+    rpc,
+    () => Promise.resolve(),
+    undefined,
+    undefined,
+    () => Promise.reject(Error("query is too old")),
+  );
+  if (finished !== 1) throw Error("expired callback blocked job completion");
+});
 const message = { chat: { id: 101, type: "private" }, from: { id: 101 }, text: "/start" };
 function request(body: unknown, key = secret) {
   return new Request("http://localhost/telegram", {
@@ -52,6 +74,34 @@ function request(body: unknown, key = secret) {
   });
 }
 
+Deno.test("webhook answers an authorised button press before queueing it", async () => {
+  const answered: string[] = [];
+  const queued: unknown[] = [];
+  const receive = webhook(
+    secret,
+    101,
+    (_id, payload) => {
+      queued.push(payload);
+      return Promise.resolve();
+    },
+    (id) => {
+      answered.push(id);
+      return Promise.resolve();
+    },
+  );
+  const response = await receive(request({
+    update_id: 4,
+    callback_query: {
+      id: "cb-approve",
+      data: "approve:0",
+      from: { id: 101 },
+      message: { chat: { id: 101, type: "private" } },
+    },
+  }));
+  if (response.status !== 200) throw Error("callback was not accepted");
+  if (answered.join() !== "cb-approve") throw Error("callback query was not answered immediately");
+  if (queued.length !== 1) throw Error("callback was not queued");
+});
 Deno.test("only the authorised sender can enqueue work and persistence failures are retryable", async () => {
   const receive = webhook(secret, 101, () => Promise.reject(new Error("offline")));
   const update = { update_id: 1, message };
