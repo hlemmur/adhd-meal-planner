@@ -522,3 +522,54 @@ Deno.test("repair prefers kvarg over salmon for a fish-free chickpea lunch", asy
     throw Error("repair did not use kvarg for lunch protein");
   }
 });
+
+Deno.test("a blocked dairy grain and plant breakfast prefers cheaper fish over salmon", async () => {
+  const fishCatalog: Ingredient[] = [
+    ...catalog.map((item) =>
+      item.id === "slv:1255" ? { ...item, pack: { regularOre: 13100 } } : item
+    ),
+    {
+      ...food("slv:4226", "Pangasiusmal rå", "fish", {
+        kcal: 63,
+        protein: 13.1,
+        fat: 1.1,
+        carbs: 0,
+      }),
+      pack: { regularOre: 4995 },
+    },
+  ];
+  const blocked = [
+    meal("breakfast", "Milk porridge", [
+      { id: "slv:123", amount: 250 },
+      { id: "slv:702", amount: 40 },
+      { id: "label:kvarg", amount: 50 },
+    ]),
+    lunch,
+    meal("dinner", "Potato kvarg plate", [
+      { id: "slv:4457", amount: 400 },
+      { id: "label:kvarg", amount: 320 },
+      { id: "slv:2475", amount: 80 },
+      { id: "slv:35", amount: 12 },
+    ]),
+  ];
+  const result = await generateDay(
+    profile,
+    fishCatalog,
+    () => Promise.resolve(JSON.stringify(blocked)),
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy", "grain", "plant"],
+  );
+  if (result.status !== "ready") {
+    throw Error("blocked plant breakfast was not repaired");
+  }
+  validateDay(result.meals, profile, fishCatalog);
+  const breakfast = result.meals.find((item) => item.meal === "breakfast")!;
+  if (breakfast.ingredients.some((entry) => entry.id === "slv:1255")) {
+    throw Error("repair used salmon when cheaper pangasius was available");
+  }
+  if (!breakfast.ingredients.some((entry) => entry.id === "slv:4226")) {
+    throw Error("repair did not use cheaper pangasius");
+  }
+});

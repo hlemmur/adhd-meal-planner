@@ -3,6 +3,7 @@ import type { Macros, Profile } from "./profile.ts";
 export type Ingredient = NutritionRecord & {
   tags: string[];
   proteinGroup?: string;
+  pack?: { regularOre?: number | null };
 };
 export type Recipe = {
   meal: string;
@@ -190,6 +191,15 @@ function stripBlockedProteins(
   }
   return recipes;
 }
+function packOre(item: Ingredient) {
+  return item.pack?.regularOre ?? Number.POSITIVE_INFINITY;
+}
+function cheaperFish(a: Ingredient, b: Ingredient) {
+  if (a.proteinGroup === "fish" && b.proteinGroup === "fish") {
+    return packOre(a) - packOre(b) || b.per100.protein - a.per100.protein;
+  }
+  return b.per100.protein - a.per100.protein;
+}
 function unblockedMain(
   catalog: Ingredient[],
   profile: Profile,
@@ -203,7 +213,7 @@ function unblockedMain(
       !previous.includes(item.proteinGroup) &&
       !(avoidNewFish(profile) && item.proteinGroup === "fish")
     )
-    .sort((a, b) => b.per100.protein - a.per100.protein)[0];
+    .sort(cheaperFish)[0];
 }
 function rejectMains(
   meals: { ingredients: { id: string; amount: number }[] }[],
@@ -325,8 +335,8 @@ function chooseMain(
   const preferred = recipe.meal === "breakfast"
     ? grains.find((item) => /oat|havre/i.test(item.name)) ??
       grains.sort((a, b) => b.per100.carbs - a.per100.carbs)[0] ??
-      mains.sort((a, b) => b.per100.protein - a.per100.protein)[0]
-    : mains.sort((a, b) => b.per100.protein - a.per100.protein)[0];
+      mains.sort(cheaperFish)[0]
+    : mains.sort(cheaperFish)[0];
   const existing = recipe.ingredients
     .filter((entry) => {
       const item = itemOf(catalog, entry.id);
@@ -369,9 +379,7 @@ function addHelper(
   const existing = recipe.ingredients
     .map((entry) => itemOf(catalog, entry.id))
     .filter((item): item is Ingredient => !!item && allowed(profile, item) && predicate(item))
-    .sort((a, b) =>
-      rank(a) - rank(b) || b.per100.protein - a.per100.protein || b.per100.carbs - a.per100.carbs
-    )[0];
+    .sort((a, b) => rank(a) - rank(b) || cheaperFish(a, b) || b.per100.carbs - a.per100.carbs)[0];
   if (existing) return existing;
   const item = allowedItems(profile, catalog)
     .filter(predicate)
@@ -379,9 +387,7 @@ function addHelper(
       !(avoidNewFish(profile) && candidate.proteinGroup === "fish" &&
         !recipeHasFish(recipe, catalog))
     )
-    .sort((a, b) =>
-      rank(a) - rank(b) || b.per100.protein - a.per100.protein || b.per100.carbs - a.per100.carbs
-    )[0];
+    .sort((a, b) => rank(a) - rank(b) || cheaperFish(a, b) || b.per100.carbs - a.per100.carbs)[0];
   if (!item || recipe.ingredients.some((entry) => entry.id === item.id)) {
     return item;
   }

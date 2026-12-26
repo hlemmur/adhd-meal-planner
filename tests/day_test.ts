@@ -216,6 +216,12 @@ Deno.test("planner Gemini calls use low thinking for free-tier latency", async (
   if (!source.includes("thinkingLevel: ThinkingLevel[plannerThinkingLevel]")) {
     throw Error("gemini thinking config");
   }
+  if (!source.includes("prefer cheaper packs such as Alaska pollock, pangasius and sej")) {
+    throw Error("gemini fish variety instruction");
+  }
+  if (source.includes("use only salmon")) {
+    throw Error("gemini salmon-only instruction");
+  }
 });
 Deno.test("a repeated dish signature is repaired instead of published", async () => {
   const variedCatalog = [...catalog, {
