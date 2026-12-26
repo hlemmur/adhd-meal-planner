@@ -1,6 +1,7 @@
 import type { planWeek } from "./week.ts";
 type Plan = ReturnType<typeof planWeek>;
 type Line = Pick<Plan["cart"][number], "id" | "ore" | "packs" | "estimated" | "stock"> & {
+  bundles?: number;
   pack: Pick<Plan["cart"][number]["pack"], "name" | "packSize" | "unit" | "category" | "validTo">;
 };
 type Recipe =
@@ -48,7 +49,7 @@ export function render(
   day = 0,
   slot?: string,
 ): Message[] {
-  const { plan, version, checked, catalog } = state;
+  const { plan, version, catalog } = state;
   const result: Message[] = [];
   const button = (text: string, action: string): Button => ({
     text,
@@ -120,41 +121,65 @@ export function render(
     }
   }
   if (view === "shopping" || view === "proposal") {
-    const incomplete = plan.cart.some((c) => !Number.isSafeInteger(c.ore) || c.ore <= 0);
-    const collected = plan.cart.filter((c) => checked.includes(c.id));
-    const subtotal = collected.reduce((n, c) => n + c.ore, 0);
-    const budget = plan.spentOre + plan.cartOre + plan.remainingOre;
-    const filled = Math.min(
-      10,
-      Math.max(0, Math.round((plan.cartOre + plan.spentOre) / budget * 10) || 0),
-    );
-    result.push({
-      text: (incomplete
-        ? "Incomplete total · check missing prices"
-        : "Planned " + money(plan.cartOre) + " · Remaining " + money(plan.remainingOre) + "\n" +
-          "■".repeat(filled) + "□".repeat(10) + (plan.usesMargin ? " · Using buffer" : "") + "\n" +
-          collected.length + "/" + plan.cart.length + " collected · " + money(subtotal)) +
-        (plan.cart.length ? "" : "\nShopping can wait."),
-    });
-    for (const group of new Set(plan.cart.map((c) => c.pack.category))) {
-      result.push(...split(group));
-      for (const [i, c] of plan.cart.entries()) {
-        if (c.pack.category !== group) continue;
-        const done = checked.includes(c.id);
-        const row = escape(c.pack.name.slice(0, 500)) + " · " + c.packs + " × " + c.pack.packSize +
-          " " + c.pack.unit + " · " + money(c.ore) + (c.estimated ? " estimated" : "") +
-          " · stock " + c.stock + (c.pack.validTo ? " · offer through " + c.pack.validTo : "");
-        result.push({
-          text: done ? "<s>" + row + "</s>" : row,
-          parse_mode: "HTML",
-          reply_markup: buttons(
-            button(done ? "Undo" : "Collect", "collect:" + i + ":" + Number(!done)),
-          ),
-        });
-      }
-    }
+    result.push(...shoppingList(plan));
   }
   return result;
+}
+function shoppingList(plan: State["plan"]): Message[] {
+  const incomplete = plan.cart.some((c) => !Number.isSafeInteger(c.ore) || c.ore <= 0);
+  const budget = plan.spentOre + plan.cartOre + plan.remainingOre;
+  const filled = Math.min(
+    10,
+    Math.max(0, Math.round((plan.cartOre + plan.spentOre) / budget * 10) || 0),
+  );
+  const summary = incomplete
+    ? "Incomplete total · check missing prices"
+    : "<b>Planned " + money(plan.cartOre) + "</b> · " + money(plan.remainingOre) + " left" +
+      (plan.spentOre ? "\nAlready spent " + money(plan.spentOre) : "") +
+      "\n" + "■".repeat(filled) + "□".repeat(10) + "  " + money(budget) + " limit" +
+      (plan.usesMargin ? " · Using buffer" : "");
+  const unknown = plan.cart.filter((c) => c.stock === "unknown").length;
+  const header = "<b>Shopping list · " + escape(plan.start) + "</b>\n" + summary +
+    (unknown ? "\nStock unknown for " + unknown + " of " + plan.cart.length + " items." : "");
+  if (!plan.cart.length) return [{ text: header + "\n\nShopping can wait.", parse_mode: "HTML" }];
+  const messages: Message[] = [];
+  let text = header;
+  const flush = () => {
+    messages.push({ text, parse_mode: "HTML" });
+    text = "";
+  };
+  const groups = new Map<string, Line[]>();
+  for (const line of plan.cart) {
+    const group = line.pack.category.trim() || "Other";
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group)!.push(line);
+  }
+  for (const [group, lines] of groups) {
+    const heading = "<b>" + escape(group.slice(0, 160)) + "</b>";
+    let first = true;
+    for (const c of lines) {
+      const size = (c.packs > 1 ? c.packs + " × " : "") + c.pack.packSize + " " + c.pack.unit;
+      const name = escape(c.pack.name.slice(0, 500));
+      const price = c.ore > 0 ? money(c.ore) : "Price unknown";
+      const offer = c.bundles && c.pack.validTo && !c.estimated
+        ? " · offer through " + escape(c.pack.validTo)
+        : "";
+      const row = "• " + name + " · " + size + " · " + price +
+        (c.estimated && c.ore > 0 ? " estimated" : "") +
+        offer +
+        (unknown !== plan.cart.length && c.stock === "unknown" ? " · stock unknown" : "");
+      const prefix = first ? "\n\n" + heading + "\n" : "\n";
+      if (text.length + prefix.length + row.length > 3900) {
+        flush();
+        text = heading + "\n" + row;
+      } else text += prefix + row;
+      first = false;
+    }
+  }
+  const hint = "\n\nSend a receipt or type “bought 500 g rice 25 SEK” to review purchases.";
+  text += hint;
+  flush();
+  return messages;
 }
 export async function deliver(messages: Message[], send: (body: Message) => Promise<void>) {
   for (const body of messages) {

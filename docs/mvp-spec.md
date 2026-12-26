@@ -57,9 +57,9 @@ Review usable stock before planning. Reserve quantities across the week to avoid
 
 On Thursday and on demand, send a compact inventory grouped by storage location. Highlight uncertain quantities, discrepancies, opened items and approaching expiry. Offer **Approve** and **Adjust**. Ask only about changed or uncertain items. Accept corrections such as “no milk left”. Apply them before further planning. If stock changed since the review was sent, refresh the affected entries before approval.
 
-### Shopping checklist and receipts
+### Shopping list and receipts
 
-Show planned total, remaining budget, a compact progress bar, collected count and running subtotal. Group rows by department. Each row has a toggle, item name, pack size or quantity, SEK price, price confidence and applicable offer dates. Strike through collected rows. Toggling changes collection state only. Flag incomplete totals and allow unchecking. Preserve the checklist across sessions.
+Show the shopping list as a compact message grouped by department. Include the planned total, actual spending, remaining budget, progress bar, item names, pack sizes, quantities, SEK prices, uncertainty and applicable offer dates. Flag incomplete totals. Use receipts or typed purchases for confirmation. Omit per-item collection controls.
 
 Accept a receipt directly in the private chat as a Telegram photo, image document or PDF without a command. Download through Telegram and use Gemini Flash to extract store, date, items, quantities, prices, discounts, rewards and total into structured data. Check file type and size before processing. For oversized files, request a smaller copy within the [Bot API download limit](https://core.telegram.org/bots/api#getfile). For unreadable uploads, request a clearer image or accept a typed purchase summary.
 
@@ -185,7 +185,7 @@ Test through public interfaces:
 
 - Reject unauthorised uploads, missing profiles, unsafe ingredients and unsupported stores. Verify that changing a synthetic profile changes the plan without code edits.
 - Sunday proposals cover the next Monday–Sunday. Verify Thursday approval and correction, the three daily deliveries, daylight saving, pause and recovery.
-- Toggle a checklist item twice and verify stock and spending stay unchanged. Confirm a receipt with substitutions, discounts and non-food items, then resend it and verify one purchase. Test unclear lines, incomplete totals and manual entry.
+- Open the shopping list twice and verify stock and spending stay unchanged. Confirm a receipt with substitutions, discounts and non-food items, then resend it and verify one purchase. Test unclear lines, incomplete totals and manual entry.
 - Like a recipe, then mark it Done twice via different messages. Verify one deduction for actual portions, separate leftovers and correct inventory after an edit. Check that the next plan respects depleted items and explicit feedback.
 - Nutrition conversions, tolerance boundaries, portions, and substitutions.
 - Pack rounding, multi-buy eligibility, expired offers, estimates, margin use, and infeasible budgets.
