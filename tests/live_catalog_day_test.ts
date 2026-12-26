@@ -219,3 +219,70 @@ Deno.test("a blocked dairy and grain breakfast uses fish or tofu on live catalog
     throw Error("breakfast main was not fish or tofu");
   }
 });
+
+Deno.test("five-ingredient portion repair finishes within one second", async () => {
+  const breakfast = meal("breakfast", "Oat kvarg bowl", [
+    { id: "slv:702", amount: 84 },
+    { id: "label:kvarg", amount: 83 },
+    { id: "slv:35", amount: 6 },
+  ]);
+  const crowdedDinner = meal("dinner", "Crowded salmon plate", [
+    { id: "slv:1255", amount: 220 },
+    { id: "slv:2475", amount: 180 },
+    { id: "slv:326", amount: 90 },
+    { id: "slv:905", amount: 80 },
+    { id: "slv:35", amount: 15 },
+  ]);
+  const started = Date.now();
+  const result = await generateDay(
+    profile,
+    catalog,
+    () => Promise.resolve(JSON.stringify([breakfast, lunch, crowdedDinner])),
+    () => Promise.resolve(),
+  );
+  const elapsed = Date.now() - started;
+  if (elapsed > 1000) {
+    throw Error("portion repair took " + elapsed + "ms");
+  }
+  if (result.status !== "ready") {
+    throw Error("five-ingredient dinner was not repaired");
+  }
+  validateDay(result.meals, profile, catalog);
+  if (
+    result.meals.some((item) =>
+      item.ingredients.some((entry) => entry.id === "slv:1173" || entry.id === "label:beef")
+    )
+  ) {
+    throw Error("excluded meat used");
+  }
+});
+
+Deno.test("large five-ingredient portions cannot stall day repair", async () => {
+  const breakfast = meal("breakfast", "Oat kvarg bowl", [
+    { id: "slv:702", amount: 84 },
+    { id: "label:kvarg", amount: 83 },
+    { id: "slv:35", amount: 6 },
+  ]);
+  const oversized = meal("dinner", "Oversized salmon plate", [
+    { id: "slv:1255", amount: 420 },
+    { id: "slv:2475", amount: 380 },
+    { id: "slv:326", amount: 200 },
+    { id: "slv:905", amount: 160 },
+    { id: "slv:35", amount: 30 },
+  ]);
+  const started = Date.now();
+  const result = await generateDay(
+    profile,
+    catalog,
+    () => Promise.resolve(JSON.stringify([breakfast, lunch, oversized])),
+    () => Promise.resolve(),
+  );
+  const elapsed = Date.now() - started;
+  if (elapsed > 1000) {
+    throw Error("portion repair took " + elapsed + "ms");
+  }
+  if (result.status === "ready") validateDay(result.meals, profile, catalog);
+  else if (result.status !== "failed") {
+    throw Error("oversized dinner neither repaired nor failed");
+  }
+});

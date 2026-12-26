@@ -363,6 +363,16 @@ function fitMeal(
     searchFit(recipe, target, catalog, mainId);
   }
 }
+function spacedAmounts(min: number, max: number, count: number) {
+  if (max <= min) return [Math.max(1, Math.round(min))];
+  const last = Math.max(min, Math.round(max));
+  const first = Math.max(1, Math.round(min));
+  const step = Math.max(1, Math.ceil((last - first) / Math.max(1, count - 1)));
+  const values: number[] = [];
+  for (let amount = first; amount <= last; amount += step) values.push(amount);
+  if (values.at(-1) !== last) values.push(last);
+  return values;
+}
 function searchFit(
   recipe: Recipe,
   target: Macros,
@@ -374,25 +384,27 @@ function searchFit(
   const sides = recipe.ingredients.filter((entry) => entry.id !== mainId);
   const original = recipe.ingredients.map((entry) => ({ ...entry }));
   const start = Math.max(40, Math.round(main.amount));
-  for (
-    let mainAmount = Math.max(40, start - 40);
-    mainAmount <= start + 80;
-    mainAmount += 2
-  ) {
+  const mainValues = spacedAmounts(Math.max(40, start - 40), start + 80, 16);
+  const sideCount = Math.max(4, Math.min(8, Math.floor(12 / Math.max(1, sides.length))));
+  let evaluations = 0;
+  const limit = 8000;
+  for (const mainAmount of mainValues) {
     main.amount = mainAmount;
-    const limits = sides.map(() => Math.max(1, mainAmount - 1));
-    const step = 4;
+    const sideValues = sides.map(() => spacedAmounts(4, Math.max(4, mainAmount - 1), sideCount));
     const walk = (index: number): boolean => {
+      if (evaluations >= limit) return false;
       if (index === sides.length) {
+        evaluations++;
         return inTolerance(mealNutrition(recipe, catalog), target, 0.15);
       }
-      for (let amount = step; amount <= limits[index]!; amount += step) {
+      for (const amount of sideValues[index]!) {
         sides[index]!.amount = amount;
         if (walk(index + 1)) return true;
       }
       return false;
     };
     if (walk(0)) return;
+    if (evaluations >= limit) break;
   }
   for (const [index, entry] of recipe.ingredients.entries()) {
     entry.amount = original[index]!.amount;
