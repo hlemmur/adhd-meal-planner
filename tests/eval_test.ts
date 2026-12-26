@@ -1,5 +1,33 @@
 import { dayCases, receiptCases, weeklyProfiles } from "../evals/cases.ts";
-import { runEval, scoreDayCase, scoreHumanReview, scoreReceiptCase } from "../evals/score.ts";
+import {
+  runEval,
+  scoreDayCase,
+  scoreHumanReview,
+  scoreReceiptCase,
+  scoreWeeklyCase,
+} from "../evals/score.ts";
+Deno.test("weekly profiles exercise distinct constraints and have independently validated witnesses", () => {
+  const feasible = weeklyProfiles.filter((c) => c.feasible);
+  if (new Set(feasible.map((c) => c.profile.store)).size < 2) throw Error("store coverage");
+  if (feasible.length !== 5 || new Set(feasible.map((c) => JSON.stringify(c.profile))).size !== 5) {
+    throw Error("profile coverage");
+  }
+  if (
+    !feasible.some((c) => c.profile.allocations?.snacks) ||
+    !feasible.some((c) => c.profile.maintenance) || !feasible.some((c) => c.stock.length)
+  ) throw Error("missing inputs");
+  if (!feasible.some((c) => c.catalog.some((i) => c.profile.exclusions.includes(i.name)))) {
+    throw Error("untested exclusion");
+  }
+  if (!feasible.every((c) => scoreWeeklyCase(c).published)) throw Error("missing valid witness");
+});
+Deno.test("a live result cannot pass without human scores or with missing quota", () => {
+  const report = runEval({
+    live: true,
+    env: { GEMINI_API_KEY: "test", GEMINI_MODEL: "gemini-2.5-flash" },
+  });
+  if (report.pass) throw Error("offline data counted as live success");
+});
 
 Deno.test("known-invalid saved output scores as failure rather than a published plan", () => {
   const valid = dayCases.find((c) => c.expect === "success")!;

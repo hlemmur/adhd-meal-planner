@@ -1,5 +1,43 @@
-import { boundReached, liveDay, weekConstraints } from "../scripts/eval-helpers.ts";
+import { boundReached, liveDay } from "../scripts/eval-helpers.ts";
 import { generateDay } from "../supabase/functions/_shared/day.ts";
+import { runLiveEval } from "../scripts/eval-live.ts";
+import { dayCases, weeklyProfiles } from "../evals/cases.ts";
+import { summarize } from "../evals/score.ts";
+Deno.test("full runner uses ten independent weekly runs and rejects incomplete or deferred evidence", async () => {
+  const outputs = [
+    ...dayCases.filter((c) => c.expect === "success").map((c) => c.output),
+    ...weeklyProfiles.flatMap((c) => [...c.days, ...c.days]),
+  ];
+  let calls = 0;
+  const run = (limit: number) =>
+    runLiveEval({ EVAL_MAX_MODEL_CALLS: String(limit) }, (prompt) => {
+      const data = JSON.parse(prompt);
+      if (
+        data.week && data.week.remainingDays < 7 && !data.constraints.avoidDishSignatures.length
+      ) throw Error("missing rotation");
+      return Promise.resolve(JSON.stringify(outputs[calls++]));
+    });
+  const result = await run(73);
+  if (calls !== 73 || result.weeks.filter((c) => c.published).length !== 10) {
+    throw Error(JSON.stringify(result.weeks));
+  }
+  const score = () =>
+    summarize(result, [{ clarity: 4, appeal: 4, variety: 4, effort: 4 }], true, "test", Date.now());
+  if (!score().pass || summarize(result, [], true, "test", Date.now()).pass) {
+    throw Error("human gate");
+  }
+  for (const row of result.weeks.filter((r) => r.published).slice(0, 2)) {
+    row.outcome = "fail";
+    row.published = false;
+    row.kind = "refuse";
+  }
+  if (!score().pass || score().feasibleRate !== .8) throw Error("80% threshold");
+  result.weeks.find((r) => r.outcome === "fail")!.deferred = true;
+  if (score().pass) throw Error("deferred pass");
+  calls = 0;
+  const limited = await run(10);
+  if (calls !== 10 || !limited.weeks.some((r) => r.deferred)) throw Error("quota");
+});
 
 const profile = {
   store: "BEA" as const,
@@ -34,28 +72,6 @@ Deno.test("live eval records generation outages as failed days", async () => {
   if (result.status !== "failed") throw Error("outage crashed live eval");
 });
 
-Deno.test("live weekly eval carries used dish signatures into the next day", () => {
-  const constraints = weekConstraints(
-    JSON.stringify({
-      previousMeals: [
-        { ingredients: [{ id: "food1", amount: 200 }, { id: "food0", amount: 50 }] },
-        { ingredients: [{ id: "food2", amount: 180 }] },
-      ],
-    }),
-    [
-      { id: "food0", proteinGroup: "grain" },
-      { id: "food1", proteinGroup: "plant" },
-      { id: "food2", proteinGroup: "fish" },
-    ],
-  );
-  if (constraints.used.join() !== "food0|food1,food2") {
-    throw Error("missing used dish signatures");
-  }
-  if (constraints.previousMain !== "food2") throw Error("missing previous main");
-  if (!constraints.previousProteins.includes("fish")) {
-    throw Error("missing previous protein group");
-  }
-});
 Deno.test("planner still treats quota errors as deferred", async () => {
   const result = await generateDay(
     profile,

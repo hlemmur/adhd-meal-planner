@@ -17,7 +17,8 @@ export function validateCatalog(input: unknown): Product[] {
       (item.unit !== "g" && item.unit !== "ml") || typeof item.url !== "string" ||
       !item.url.startsWith("https://") || !per100 ||
       macros.some((key) => typeof per100[key] !== "number" || !Number.isFinite(per100[key])) ||
-      !Array.isArray(item.tags) || item.tags.some((tag) => typeof tag !== "string")
+      !Array.isArray(item.tags) || item.tags.some((tag) => typeof tag !== "string") ||
+      item.rotateProtein !== undefined && typeof item.rotateProtein !== "boolean"
     ) {
       throw Error("Unresolved nutrition");
     }
@@ -41,6 +42,7 @@ export function validateCatalog(input: unknown): Product[] {
       tags: item.tags as string[],
       pack: verifiedPack(item.pack as Record<string, unknown>),
       proteinGroup: typeof item.proteinGroup === "string" ? item.proteinGroup : undefined,
+      rotateProtein: item.rotateProtein as boolean | undefined,
     };
   });
 }

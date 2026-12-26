@@ -10,6 +10,7 @@
     "per100": { "kcal": 350, "protein": 8, "fat": 1, "carbs": 78 },
     "tags": [],
     "proteinGroup": "grain",
+    "rotateProtein": false,
     "pack": {
       "ean": "1234567890123",
       "name": "Basmati rice",

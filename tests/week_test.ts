@@ -7,6 +7,29 @@ import {
 } from "../supabase/functions/_shared/week.ts";
 import { verifiedPack } from "../supabase/functions/_shared/bea.ts";
 import type { Profile } from "../supabase/functions/_shared/profile.ts";
+import { planStoredWeek } from "../supabase/functions/_shared/week-store.ts";
+Deno.test("a worker restart resumes saved days with one model call per invocation", async () => {
+  const saved = new Map<string, object>();
+  const db = (name: string, args: Record<string, unknown> = {}) => {
+    const key = String(args.p_run);
+    if (name === "load_day") return Promise.resolve(saved.get(key) ?? null);
+    saved.set(key, { ...args.p_state as object, revision: Number(args.p_revision) + 1 });
+    return Promise.resolve(null);
+  };
+  let calls = 0;
+  for (let i = 0; i < 7; i++) {
+    const result = await planStoredWeek(
+      101,
+      "test",
+      { ...input, profile: { ...profile, budgetSek: 300 } },
+      () => Promise.resolve(JSON.stringify(days[calls++])),
+      db,
+    );
+    if (calls !== i + 1 || result.status !== (i === 6 ? "ready" : "deferred")) {
+      throw Error("worker checkpoint");
+    }
+  }
+});
 const profile: Profile = {
   store: "BEA",
   exclusions: [],
@@ -91,6 +114,59 @@ const stock: Stock[] = [{
   priority: 1,
 }];
 const input = { profile, days, catalog, stock, context, spentOre: 1000 };
+Deno.test("renaming all products and changing stores leaves the cart and nutrition unchanged", () => {
+  const renamed = structuredClone(input);
+  renamed.profile.store = "different-shop";
+  for (const product of renamed.catalog) {
+    product.id = "new:" + product.id;
+    product.name = "Item " + product.id;
+    product.pack.source = "https://example.invalid/shop";
+  }
+  for (const meal of renamed.days.flat()) {
+    for (const item of meal.ingredients) item.id = "new:" + item.id;
+  }
+  renamed.stock[0]!.ingredient = "new:food0";
+  const original = planWeek(input), changed = planWeek(renamed);
+  if (
+    original.cartOre !== changed.cartOre ||
+    JSON.stringify(original.meals.map((d) => d.map((m) => m.nutrition))) !==
+      JSON.stringify(changed.meals.map((d) => d.map((m) => m.nutrition)))
+  ) throw Error("store-dependent calculation");
+});
+Deno.test("weekly planning accounts for purchased packs and retries only a rejected day", async () => {
+  const calls: number[] = [];
+  const result = await generateWeek(
+    { ...input, profile: { ...profile, budgetSek: 300 } },
+    (index, context) => {
+      const info = JSON.parse(context);
+      if (
+        index === 1 &&
+        (!info.cartOre || info.remainingOre !== 30000 - 1000 - info.cartOre ||
+          !info.packs.some((p: { remainder: number }) => p.remainder > 0))
+      ) throw Error("missing running pack costs");
+      calls.push(index);
+      const repeat = index === 2 && calls.filter((i) => i === 2).length === 1;
+      return Promise.resolve({ status: "ready", meals: days[repeat ? 0 : index]! });
+    },
+  );
+  if (result.status !== "ready" || calls.join() !== "0,1,2,2,3,4,5,6") {
+    throw Error("failed to retry a single day");
+  }
+});
+Deno.test("an impossible pack budget stops before generating the rest of the week", async () => {
+  let calls = 0;
+  const result = await generateWeek(
+    { ...input, stock: [], profile: { ...profile, budgetSek: 20 } },
+    (index) => {
+      calls++;
+      if (index !== 0) throw Error("spent quota on a doomed week");
+      return Promise.resolve({ status: "ready", meals: days[index]! });
+    },
+  );
+  if (result.status !== "failed" || !result.reason.includes("budget") || calls > 3) {
+    throw Error("wrong budget outcome");
+  }
+});
 Deno.test("swaps omit cooked and skipped meals from remaining purchases and preserve recipe checks", () => {
   const completed = [{ date: "2026-01-05", meal: "breakfast" }];
   const revised = planWeek({ ...input, completed, stock: [] });
@@ -155,16 +231,17 @@ Deno.test("prefer feasible lower-cost alternatives and reserve cooked leftovers 
   const choice = chooseWeek({ ...input, stock: [{ ...stock[0]!, amount: 450 }] }, [days, cheaper]);
   if (choice.cartOre !== 13000) throw Error("did not compare alternatives");
 });
-Deno.test("consecutive dairy breakfasts are allowed while consecutive fish dinners are rejected", () => {
-  const dairyCatalog = catalog.map((item) => ({ ...item, proteinGroup: "dairy" }));
-  planWeek({ ...input, catalog: dairyCatalog, stock: [] });
-  const fishCatalog = catalog.map((item) => ({ ...item, proteinGroup: "fish" }));
+Deno.test("rotation is a catalog rule and applies to arbitrary protein groups", () => {
+  const staples = catalog.map((item) => ({ ...item, proteinGroup: "base", rotateProtein: false }));
+  planWeek({ ...input, catalog: staples, stock: [] });
+  const rotating = catalog.map((item) => ({ ...item, proteinGroup: "local-protein" }));
   try {
-    planWeek({ ...input, catalog: fishCatalog, stock: [] });
-  } catch {
-    return;
+    planWeek({ ...input, catalog: rotating, stock: [] });
+  } catch (e) {
+    if (String(e).includes("Repeated protein")) return;
+    throw e;
   }
-  throw Error("consecutive fish accepted");
+  throw Error("consecutive protein accepted");
 });
 Deno.test("reject renamed duplicates, adjacent main ingredients and consecutive protein groups", () => {
   const duplicate = structuredClone(days);

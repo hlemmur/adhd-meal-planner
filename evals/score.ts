@@ -8,6 +8,7 @@ import {
   promptVersion,
   type ReceiptCase,
   receiptCases,
+  refusalCases,
   type WeeklyCase,
   weeklyProfiles,
 } from "./cases.ts";
@@ -18,6 +19,7 @@ export type Score = {
   outcome: "pass" | "fail";
   published: boolean;
   reason?: string;
+  deferred?: boolean;
   ms: number;
 };
 export function scoreDayCase(entry: DayCase): Score {
@@ -45,20 +47,7 @@ export function scoreDayCase(entry: DayCase): Score {
 export function scoreWeeklyCase(entry: WeeklyCase): Score {
   const started = Date.now();
   try {
-    planWeek({
-      profile: entry.profile,
-      days: entry.days,
-      catalog: entry.catalog,
-      stock: [],
-      spentOre: 0,
-      context: {
-        now: "2026-01-04T10:00:00Z",
-        shoppingDate: "2026-01-04",
-        channel: "store",
-        member: false,
-        selfScan: false,
-      },
-    });
+    planWeek(entry);
     return {
       id: entry.id,
       kind: "success",
@@ -70,7 +59,10 @@ export function scoreWeeklyCase(entry: WeeklyCase): Score {
     return {
       id: entry.id,
       kind: "refuse",
-      outcome: entry.feasible ? "fail" : "pass",
+      outcome: !entry.feasible && error instanceof Error &&
+          error.message.startsWith(entry.expectedError ?? "INVALID")
+        ? "pass"
+        : "fail",
       published: false,
       reason: error instanceof Error ? error.message : "Invalid week",
       ms: Date.now() - started,
@@ -101,7 +93,10 @@ export function scoreHumanReview(
   ])) as Record<typeof dims[number], number>;
   return {
     averages,
-    pass: rows.length > 0 && dims.every((dim) => averages[dim] >= 4),
+    pass: rows.length > 0 &&
+      rows.every((row) =>
+        dims.every((dim) => Number.isInteger(row[dim]) && row[dim] >= 1 && row[dim] <= 5)
+      ) && dims.every((dim) => averages[dim] >= 4),
   };
 }
 export function runEval(options: {
@@ -111,46 +106,53 @@ export function runEval(options: {
 } = {}) {
   const env = options.env ?? {};
   const started = Date.now();
-  if (options.live) {
-    const issues = validateConfiguration("eval", env);
-    if (issues.length) {
-      return {
-        pass: false,
-        live: true,
-        reason: issues.join(", "),
-        promptVersion,
-        model: env.GEMINI_MODEL ?? "",
-        days: [] as Score[],
-        weeks: [] as Score[],
-        receipts: [],
-        human: scoreHumanReview([]),
-        feasibleRate: 0,
-        ms: Date.now() - started,
-      };
-    }
-  }
-  const days = dayCases.map(scoreDayCase);
-  const weeks = weeklyProfiles.map(scoreWeeklyCase);
-  const receipts = receiptCases.map(scoreReceiptCase);
-  const feasibleIds = new Set(
-    weeklyProfiles.filter((entry) => entry.feasible).map((entry) => entry.id),
+  const issues = options.live ? validateConfiguration("eval", env) : [];
+  const days = options.live ? [] : dayCases.map(scoreDayCase);
+  const weeks = options.live ? [] : [...weeklyProfiles, ...refusalCases].map(scoreWeeklyCase);
+  return summarize(
+    { days, weeks },
+    options.human,
+    !!options.live,
+    env.GEMINI_MODEL,
+    started,
+    options.live ? issues.join(", ") || "Live results required" : undefined,
   );
-  const feasible = weeks.filter((row) => feasibleIds.has(row.id.split(":")[0]!));
-  const publishedFeasible = feasible.filter((row) => row.published && row.outcome === "pass");
-  const human = scoreHumanReview(options.human ?? []);
-  const hardPass = [...days, ...weeks, ...receipts].every((row) => row.outcome === "pass") &&
-    publishedFeasible.length / feasible.length >= 0.8 &&
-    weeks.filter((row) => row.published).every((row) => row.outcome === "pass");
+}
+export function summarize(
+  rows: { days: Score[]; weeks: Score[] },
+  ratings: Parameters<typeof scoreHumanReview>[0] | undefined,
+  live: boolean,
+  model: string | undefined,
+  started: number,
+  reason?: string,
+) {
+  const { days, weeks } = rows;
+  const receipts = receiptCases.map(scoreReceiptCase);
+  const human = scoreHumanReview(ratings ?? []);
+  const feasibleIds = weeklyProfiles.flatMap((c) => live ? [c.id + ":1", c.id + ":2"] : [c.id]);
+  const feasible = weeks.filter((r) => feasibleIds.includes(r.id));
+  const feasibleRate = feasible.filter((r) => r.published && r.outcome === "pass").length /
+    feasibleIds.length;
+  const expected = [...feasibleIds, ...refusalCases.map((c) => c.id)];
+  const complete = weeks.length === expected.length &&
+    expected.every((id) => weeks.some((r) => r.id === id)) &&
+    days.length === dayCases.length && dayCases.every((c) => days.some((r) => r.id === c.id));
+  const hardPass = complete && feasibleRate >= .8 &&
+    [...days, ...receipts].every((r) => r.outcome === "pass") &&
+    weeks.every((r) =>
+      !r.deferred && (r.outcome === "pass" || !r.published && feasibleIds.includes(r.id))
+    );
   return {
-    pass: hardPass && (!options.human || human.pass),
-    live: !!options.live,
+    pass: !reason && hardPass && (!live && !ratings || human.pass),
+    live,
+    reason,
     promptVersion,
-    model: env.GEMINI_MODEL ?? "offline-fixture",
+    model: model ?? "offline-fixture",
     days,
     weeks,
     receipts,
     human,
-    feasibleRate: feasible.length ? publishedFeasible.length / feasible.length : 0,
+    feasibleRate,
     ms: Date.now() - started,
   };
 }

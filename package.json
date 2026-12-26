@@ -28,6 +28,7 @@
     "deploy:hosted": "deno run --allow-env --env-file=.env scripts/deploy.ts --hosted",
     "backup": "deno run --allow-env --env-file=.env --allow-run=pg_dump --allow-write=backups scripts/backup.ts",
     "eval": "deno run --allow-read=evals --allow-write=evals/results scripts/eval.ts",
+    "eval:review": "deno run --allow-read=evals/results --allow-write=evals/results scripts/eval.ts --review",
     "eval:live": "deno run --env-file=.env --allow-env --allow-read=evals --allow-write=evals/results --allow-net=generativelanguage.googleapis.com scripts/eval.ts --live"
   },
   "devDependencies": {
