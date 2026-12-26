@@ -88,9 +88,12 @@ export function planStoredWeek(
             return ingredients.flatMap((item) => {
               const protein = input.catalog.find((entry) => entry.id === item.id)
                 ?.proteinGroup;
-              const rotating = protein === "fish" || protein === "plant" ||
-                protein === "poultry" || protein === "beef";
-              return protein && (item.id === main?.id || (rotating && item.amount >= 40))
+              const rotating = !!protein && protein !== "dairy" && protein !== "grain" &&
+                protein !== "starch" && protein !== "vegetable";
+              return protein && rotating &&
+                  (item.id === main?.id ||
+                    ((protein === "fish" || protein === "plant" || protein === "poultry" ||
+                      protein === "beef") && item.amount >= 40))
                 ? [protein]
                 : [];
             });
