@@ -91,6 +91,18 @@ Deno.serve(async (request) => {
             p_lots: d.lots,
             p_ore: d.foodOre,
           })),
+      async (id) => {
+        const result = await fetch(
+          "https://api.telegram.org/bot" + token + "/answerCallbackQuery",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ callback_query_id: id }),
+            signal: AbortSignal.timeout(10000),
+          },
+        );
+        if (!result.ok || !(await result.json()).ok) throw Error("Callback answer failed");
+      },
     );
     const scheduled = await runSchedule(chat, rpc, send, (date) => proposeSunday(chat, date));
     return Response.json({ processed, scheduled });

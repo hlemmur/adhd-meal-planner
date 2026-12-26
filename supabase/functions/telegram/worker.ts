@@ -14,6 +14,7 @@ type Job = {
   state?: State;
   day?: number;
   action?: string;
+  callback?: string;
 };
 export async function drain(
   rpc: Rpc,
@@ -24,6 +25,7 @@ export async function drain(
     date: string,
     state?: State,
   ) => Promise<{ text: string; confirm?: string }>,
+  answer?: (id: string) => Promise<void>,
 ) {
   let job = await rpc("claim_update") as Job | null;
   if (!job) return false;
@@ -44,6 +46,7 @@ export async function drain(
       (message: Message) => send(message),
     );
   } else await send(body);
+  if (job.callback && answer) await answer(job.callback);
   if (job.id !== undefined) await rpc("finish_update", { p_id: job.id, p_lease: job.lease });
   return true;
 }
