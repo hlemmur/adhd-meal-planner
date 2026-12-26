@@ -19,6 +19,30 @@ Deno.test("worker acknowledges only successful delivery and sends a confirmation
   });
   if (Number(finished) !== 1) throw Error("expected delivery acknowledgement");
 });
+Deno.test("worker answers an inline button press before finishing the job", async () => {
+  const job = {
+    id: 2,
+    lease: "callback",
+    text: "Week accepted. Open /shopping for your checklist.",
+    callback: "cb-1",
+  };
+  const answered: string[] = [];
+  const rpc = (name: string) => {
+    if (name === "claim_update") return Promise.resolve(job);
+    return Promise.resolve(null);
+  };
+  await drain(
+    rpc,
+    () => Promise.resolve(),
+    undefined,
+    undefined,
+    (id: string) => {
+      answered.push(id);
+      return Promise.resolve();
+    },
+  );
+  if (answered.join() !== "cb-1") throw Error("callback query was not answered");
+});
 const message = { chat: { id: 101, type: "private" }, from: { id: 101 }, text: "/start" };
 function request(body: unknown, key = secret) {
   return new Request("http://localhost/telegram", {

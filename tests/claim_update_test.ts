@@ -29,4 +29,7 @@ Deno.test("claim_update scopes pause, resume and deletion to the pilot chat", as
   if (/update public\.pilot set deletion_token=token;/.test(claim)) {
     throw Error("unscoped deletion token update");
   }
+  if (!claim.includes("'callback',callback_id") && !claim.includes("'callback', callback_id")) {
+    throw Error("claim_update does not return the Telegram callback id");
+  }
 });
