@@ -4,7 +4,10 @@ import type { Profile } from "../supabase/functions/_shared/profile.ts";
 const profile: Profile = {
   store: "BEA",
   exclusions: ["poultry", "beef", "chicken", "kyckling", "nötfärs"],
-  preferences: ["Pescatarian"],
+  preferences: [
+    "Pescatarian",
+    "Do not buy more frozen salmon until explicitly requested. Existing safe stock may be used.",
+  ],
   equipment: ["stove", "oven", "blender"],
   cookingMinutes: 30,
   budgetSek: 700,
@@ -410,4 +413,41 @@ Deno.test("a low-carb potato tofu lunch is repaired onto live catalog targets", 
     throw Error("low-carb potato lunch was not repaired");
   }
   validateDay(result.meals, profile, catalog);
+});
+
+Deno.test("repair does not add salmon to a chickpea meal that had no fish", async () => {
+  const day = [
+    meal("breakfast", "Oat kvarg bowl", [
+      { id: "slv:702", amount: 84 },
+      { id: "label:kvarg", amount: 83 },
+      { id: "slv:35", amount: 6 },
+    ]),
+    meal("lunch", "Chickpea pasta", [
+      { id: "slv:845", amount: 90 },
+      { id: "slv:3815", amount: 140 },
+      { id: "slv:364", amount: 80 },
+      { id: "slv:344", amount: 40 },
+      { id: "slv:35", amount: 8 },
+    ]),
+    meal("dinner", "Tofu potato plate", [
+      { id: "slv:905", amount: 260 },
+      { id: "slv:4457", amount: 280 },
+      { id: "slv:326", amount: 80 },
+      { id: "slv:35", amount: 10 },
+    ]),
+  ];
+  const result = await generateDay(
+    profile,
+    catalog,
+    () => Promise.resolve(JSON.stringify(day)),
+    () => Promise.resolve(),
+  );
+  if (result.status !== "ready") {
+    throw Error("chickpea lunch was not repaired");
+  }
+  validateDay(result.meals, profile, catalog);
+  const lunch = result.meals.find((item) => item.meal === "lunch")!;
+  if (lunch.ingredients.some((entry) => entry.id === "slv:1255")) {
+    throw Error("repair added salmon to a fish-free lunch");
+  }
 });

@@ -152,7 +152,8 @@ function unblockedMain(
     .filter((item) =>
       item.id !== avoidId &&
       item.proteinGroup &&
-      !previous.includes(item.proteinGroup)
+      !previous.includes(item.proteinGroup) &&
+      !(avoidNewFish(profile) && item.proteinGroup === "fish")
     )
     .sort((a, b) => b.per100.protein - a.per100.protein)[0];
 }
@@ -244,6 +245,16 @@ function keepMainLargest(recipe: Recipe, mainId?: string) {
 function allowedItems(profile: Profile, catalog: Ingredient[]) {
   return catalog.filter((item) => allowed(profile, item));
 }
+function avoidNewFish(profile: Profile) {
+  return profile.preferences.some((preference) =>
+    /do not buy more frozen salmon|salmon until explicitly requested/i.test(
+      preference,
+    )
+  );
+}
+function recipeHasFish(recipe: Recipe, catalog: Ingredient[]) {
+  return recipe.ingredients.some((entry) => itemOf(catalog, entry.id)?.proteinGroup === "fish");
+}
 function chooseMain(
   recipe: Recipe,
   catalog: Ingredient[],
@@ -259,11 +270,15 @@ function chooseMain(
     item.proteinGroup && !previous.includes(item.proteinGroup)
   );
   const grains = usable.filter((item) => item.proteinGroup === "grain");
+  const mains = usable.filter((item) =>
+    !(avoidNewFish(profile) && item.proteinGroup === "fish" &&
+      !recipeHasFish(recipe, catalog))
+  );
   const preferred = recipe.meal === "breakfast"
     ? grains.find((item) => /oat|havre/i.test(item.name)) ??
       grains.sort((a, b) => b.per100.carbs - a.per100.carbs)[0] ??
-      usable.sort((a, b) => b.per100.protein - a.per100.protein)[0]
-    : usable.sort((a, b) => b.per100.protein - a.per100.protein)[0];
+      mains.sort((a, b) => b.per100.protein - a.per100.protein)[0]
+    : mains.sort((a, b) => b.per100.protein - a.per100.protein)[0];
   const existing = recipe.ingredients
     .filter((entry) => {
       const item = itemOf(catalog, entry.id);
@@ -295,8 +310,17 @@ function addHelper(
   profile: Profile,
   predicate: (item: Ingredient) => boolean,
 ) {
+  const existing = recipe.ingredients
+    .map((entry) => itemOf(catalog, entry.id))
+    .filter((item): item is Ingredient => !!item && allowed(profile, item) && predicate(item))
+    .sort((a, b) => b.per100.protein - a.per100.protein || b.per100.carbs - a.per100.carbs)[0];
+  if (existing) return existing;
   const item = allowedItems(profile, catalog)
     .filter(predicate)
+    .filter((candidate) =>
+      !(avoidNewFish(profile) && candidate.proteinGroup === "fish" &&
+        !recipeHasFish(recipe, catalog))
+    )
     .sort((a, b) => b.per100.protein - a.per100.protein || b.per100.carbs - a.per100.carbs)[0];
   if (!item || recipe.ingredients.some((entry) => entry.id === item.id)) {
     return item;
@@ -431,6 +455,38 @@ function fitMeal(
   }
   if (!inTolerance(mealNutrition(recipe, catalog), target, 0.15)) {
     nudgeFit(recipe, target, catalog, mainId);
+  }
+  recoverProtein(recipe, target, catalog, profile, mainId);
+  if (!inTolerance(mealNutrition(recipe, catalog), target, 0.15)) {
+    nudgeFit(recipe, target, catalog, mainId);
+  }
+}
+function recoverProtein(
+  recipe: Recipe,
+  target: Macros,
+  catalog: Ingredient[],
+  profile: Profile,
+  mainId: string,
+) {
+  for (let i = 0; i < 20; i++) {
+    const nutrition = mealNutrition(recipe, catalog);
+    if (nutrition.protein >= target.protein * 0.85) return;
+    const helper = addHelper(
+      recipe,
+      catalog,
+      profile,
+      (item) => item.proteinGroup === "dairy" && item.per100.protein >= 10,
+    ) ?? addHelper(recipe, catalog, profile, (item) => item.per100.protein >= 6);
+    const entry = recipe.ingredients.find((item) => item.id === helper?.id);
+    const main = recipe.ingredients.find((item) => item.id === mainId) ??
+      mainEntry(recipe);
+    if (!entry || !helper) return;
+    const gap = target.protein * 0.9 - nutrition.protein;
+    entry.amount += Math.max(10, gap / (helper.per100.protein / 100));
+    if (entry.id !== main.id && entry.amount >= main.amount) {
+      main.amount = entry.amount + 1;
+    }
+    keepMainLargest(recipe, main.id);
   }
 }
 function nudgeFit(
