@@ -23,7 +23,9 @@ function present(value: unknown): value is string {
 }
 function allowed(profile: Profile, ingredient: Ingredient) {
   return !profile.exclusions.some((x) =>
-    [ingredient.name, ...ingredient.tags].some((t) => t.toLowerCase().includes(x.toLowerCase()))
+    [ingredient.name, ingredient.proteinGroup ?? "", ...ingredient.tags].some((t) =>
+      t.toLowerCase().includes(x.toLowerCase())
+    )
   );
 }
 export function validateDay(input: unknown, profile: Profile, catalog: Ingredient[]): Meal[] {
@@ -118,7 +120,7 @@ function repairProteinMains(
     const alternative = recipe.ingredients
       .filter((entry) => {
         const item = catalog.find((candidate) => candidate.id === entry.id);
-        return entry.id !== main.id && item?.proteinGroup &&
+        return entry.id !== main.id && item?.proteinGroup && allowed(profile, item) &&
           !previous.includes(item.proteinGroup) &&
           (recipe.meal !== "breakfast" || item.per100.protein >= 15);
       })
@@ -132,7 +134,7 @@ function repairProteinMains(
     }
     const added = [...catalog]
       .filter((item) =>
-        item.proteinGroup && !previous.includes(item.proteinGroup) &&
+        allowed(profile, item) && item.proteinGroup && !previous.includes(item.proteinGroup) &&
         !recipe.ingredients.some((entry) => entry.id === item.id)
       )
       .sort((a, b) => b.per100.protein - a.per100.protein)[0];
@@ -147,7 +149,12 @@ function repairProteinMains(
   }
   return recipes;
 }
-function keepUnusedMain(input: unknown, catalog: Ingredient[], previous: string[]) {
+function keepUnusedMain(
+  input: unknown,
+  catalog: Ingredient[],
+  previous: string[],
+  profile: Profile,
+) {
   if (!Array.isArray(input) || !previous.length) return input;
   const recipes = structuredClone(input) as Recipe[];
   for (const recipe of recipes) {
@@ -157,8 +164,9 @@ function keepUnusedMain(input: unknown, catalog: Ingredient[], previous: string[
     if (!protein || !previous.includes(protein)) continue;
     const unused = recipe.ingredients
       .filter((entry) => {
-        const group = catalog.find((item) => item.id === entry.id)?.proteinGroup;
-        return group && !previous.includes(group);
+        const item = catalog.find((candidate) => candidate.id === entry.id);
+        return item?.proteinGroup && allowed(profile, item) &&
+          !previous.includes(item.proteinGroup);
       })
       .sort((a, b) =>
         (catalog.find((item) => item.id === b.id)?.per100.protein ?? 0) -
@@ -168,7 +176,7 @@ function keepUnusedMain(input: unknown, catalog: Ingredient[], previous: string[
     else {
       const added = [...catalog]
         .filter((item) =>
-          item.proteinGroup && !previous.includes(item.proteinGroup) &&
+          allowed(profile, item) && item.proteinGroup && !previous.includes(item.proteinGroup) &&
           !recipe.ingredients.some((entry) => entry.id === item.id)
         )
         .sort((a, b) => b.per100.protein - a.per100.protein)[0];
@@ -275,7 +283,8 @@ function balanceMeal(input: unknown, profile: Profile, catalog: Ingredient[], pr
         const unused = recipe.ingredients
           .filter((entry) => {
             const item = catalog.find((candidate) => candidate.id === entry.id);
-            return item?.proteinGroup && !previous.includes(item.proteinGroup);
+            return item?.proteinGroup && allowed(profile, item) &&
+              !previous.includes(item.proteinGroup);
           })
           .sort((a, b) =>
             (catalog.find((item) => item.id === b.id)?.per100.protein ?? 0) -
@@ -587,6 +596,7 @@ export async function generateDay(
                                     ),
                                     catalog,
                                     previousProteins,
+                                    profile,
                                   ),
                                   profile,
                                   catalog,
@@ -596,6 +606,7 @@ export async function generateDay(
                               ),
                               catalog,
                               previousProteins,
+                              profile,
                             ),
                             profile,
                             catalog,
@@ -615,6 +626,7 @@ export async function generateDay(
                   ),
                   catalog,
                   previousProteins,
+                  profile,
                 ),
                 profile,
                 catalog,
@@ -624,6 +636,7 @@ export async function generateDay(
             ),
             catalog,
             previousProteins,
+            profile,
           ),
           profile,
           catalog,

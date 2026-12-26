@@ -83,6 +83,106 @@ Deno.test("validate known quantities and independently reject diet, time and tar
     throw Error("invalid meal accepted");
   }
 });
+Deno.test("pescatarian exclusions reject chicken and beef catalog items", () => {
+  const meatCatalog = [
+    catalog[0]!,
+    {
+      ...catalog[0]!,
+      id: "chicken",
+      name: "Chicken breast",
+      proteinGroup: "poultry",
+    },
+    {
+      ...catalog[0]!,
+      id: "beef",
+      name: "Beef mince",
+      proteinGroup: "beef",
+    },
+  ];
+  const pescatarian = {
+    ...profile,
+    exclusions: ["poultry", "beef"],
+  };
+  for (const id of ["chicken", "beef"]) {
+    try {
+      validateDay(
+        day.map((meal) => ({
+          ...meal,
+          ingredients: [{ id, amount: meal.ingredients[0]!.amount }],
+        })),
+        pescatarian,
+        meatCatalog,
+      );
+    } catch (error) {
+      if (String(error).includes("Unresolved or excluded ingredient")) continue;
+    }
+    throw Error(id + " accepted");
+  }
+  validateDay(day, pescatarian, meatCatalog);
+});
+Deno.test("repair does not add excluded chicken when a blocked dairy main needs a replacement", async () => {
+  const mixedCatalog = [
+    { ...catalog[0]!, proteinGroup: "grain" },
+    { ...catalog[0]!, id: "milk", name: "Milk", proteinGroup: "dairy" },
+    {
+      ...catalog[0]!,
+      id: "chicken",
+      name: "Chicken breast",
+      proteinGroup: "poultry",
+      per100: { kcal: 104, protein: 23, carbs: 0, fat: 1 },
+    },
+  ];
+  const dairyOnly = day.map((meal) => ({
+    ...meal,
+    ingredients: [{ id: "milk", amount: Number(meal.ingredients[0]?.amount) }],
+  }));
+  const pescatarian = { ...profile, exclusions: ["poultry"] };
+  const result = await generateDay(
+    pescatarian,
+    mixedCatalog,
+    () => Promise.resolve(JSON.stringify(dairyOnly)),
+    () => Promise.resolve(),
+    { attempt: 0 },
+    [],
+    ["dairy"],
+  );
+  if (result.status !== "ready") throw Error("excluded chicken blocked repair");
+  if (result.meals.some((meal) => meal.ingredients.some((item) => item.id === "chicken"))) {
+    throw Error("excluded chicken added");
+  }
+  validateDay(result.meals, pescatarian, mixedCatalog);
+});
+Deno.test("planner constraints omit excluded chicken and keep allowed fish", async () => {
+  const mixedCatalog = [
+    catalog[0]!,
+    {
+      ...catalog[0]!,
+      id: "chicken",
+      name: "Chicken breast",
+      proteinGroup: "poultry",
+    },
+    {
+      ...catalog[0]!,
+      id: "fish",
+      name: "Salmon",
+      proteinGroup: "fish",
+    },
+  ];
+  await generateDay(
+    { ...profile, exclusions: ["poultry"], preferences: ["Pescatarian"] },
+    mixedCatalog,
+    (prompt) => {
+      if (prompt.includes("chicken") || prompt.includes("Chicken breast")) {
+        throw Error("excluded chicken sent to planner");
+      }
+      if (!prompt.includes("fish") || !prompt.includes("Pescatarian")) {
+        throw Error("allowed fish or preference missing");
+      }
+      return Promise.resolve(JSON.stringify(day));
+    },
+    () => Promise.resolve(),
+  );
+});
 Deno.test("repair is bounded and quota exhaustion defers without another request", async () => {
   let calls = 0;
   const result = await generateDay(profile, catalog, () => {
