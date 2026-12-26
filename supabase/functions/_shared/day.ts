@@ -3,6 +3,7 @@ import type { Macros, Profile } from "./profile.ts";
 export type Ingredient = NutritionRecord & {
   tags: string[];
   proteinGroup?: string;
+  pack?: { regularOre?: number | null };
 };
 export type Recipe = {
   meal: string;
@@ -129,6 +130,35 @@ function rejectRepeats(meals: Meal[], used: string[]) {
   }
   return meals;
 }
+function mealProteins(
+  meal: { ingredients: { id: string; amount: number }[] },
+  catalog: Ingredient[],
+) {
+  const groups = new Set<string>();
+  const main = meal.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
+  for (const entry of meal.ingredients) {
+    const protein = catalog.find((item) => item.id === entry.id)?.proteinGroup;
+    const rotating = protein === "fish" || protein === "plant" ||
+      protein === "poultry" || protein === "beef";
+    if (protein && (entry.id === main.id || (rotating && entry.amount >= 40))) {
+      groups.add(protein);
+    }
+  }
+  return groups;
+}
+function rejectFishCap(
+  meals: { ingredients: { id: string; amount: number }[] }[],
+  catalog: Ingredient[],
+) {
+  if (
+    meals.some((meal) =>
+      meal.ingredients.some((entry) =>
+        itemOf(catalog, entry.id)?.proteinGroup === "fish" && entry.amount > 140
+      )
+    )
+  ) throw Error("Salmon portion exceeded");
+  return meals;
+}
 function rejectProteins(
   meals: Meal[],
   catalog: Ingredient[],
@@ -136,11 +166,105 @@ function rejectProteins(
 ) {
   if (!previous.length) return meals;
   for (const meal of meals) {
-    const main = meal.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b);
-    const protein = catalog.find((item) => item.id === main.id)?.proteinGroup;
-    if (protein && previous.includes(protein)) throw Error("Repeated protein");
+    if ([...mealProteins(meal, catalog)].some((protein) => previous.includes(protein))) {
+      throw Error("Repeated protein");
+    }
   }
   return meals;
+}
+function stripBlockedProteins(
+  recipes: Recipe[],
+  catalog: Ingredient[],
+  previous: string[],
+) {
+  if (!previous.length) return recipes;
+  for (const recipe of recipes) {
+    if (!Array.isArray(recipe.ingredients)) continue;
+    if (!recipe.ingredients.length) continue;
+    const main = mainEntry(recipe);
+    recipe.ingredients = recipe.ingredients.filter((entry) => {
+      const protein = itemOf(catalog, entry.id)?.proteinGroup;
+      const rotating = protein === "fish" || protein === "plant" ||
+        protein === "poultry" || protein === "beef";
+      return entry.id === main.id || !rotating || !previous.includes(protein ?? "");
+    });
+  }
+  return recipes;
+}
+function packOre(item: Ingredient) {
+  return item.pack?.regularOre ?? Number.POSITIVE_INFINITY;
+}
+function cheaperFish(a: Ingredient, b: Ingredient) {
+  if (a.proteinGroup === "fish" && b.proteinGroup === "fish") {
+    return packOre(a) - packOre(b) || b.per100.protein - a.per100.protein;
+  }
+  return b.per100.protein - a.per100.protein;
+}
+function unblockedMain(
+  catalog: Ingredient[],
+  profile: Profile,
+  previous: string[],
+  avoidId: string,
+) {
+  return allowedItems(profile, catalog)
+    .filter((item) =>
+      item.id !== avoidId &&
+      item.proteinGroup &&
+      !previous.includes(item.proteinGroup) &&
+      !(avoidNewFish(profile) && item.proteinGroup === "fish")
+    )
+    .sort(cheaperFish)[0];
+}
+function rejectMains(
+  meals: { ingredients: { id: string; amount: number }[] }[],
+  catalog: Ingredient[],
+  profile: Profile,
+  previous: string[],
+  previousMain = "",
+) {
+  let last = previousMain;
+  for (const meal of meals) {
+    const main = meal.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b).id;
+    if (main === last && unblockedMain(catalog, profile, previous, last)) {
+      throw Error("Repeated main ingredient");
+    }
+    last = main;
+  }
+  return meals;
+}
+function separateMains(
+  recipes: Recipe[],
+  catalog: Ingredient[],
+  profile: Profile,
+  previous: string[],
+  previousMain = "",
+) {
+  let last = previousMain;
+  for (const recipe of recipes) {
+    if (!Array.isArray(recipe.ingredients) || !recipe.ingredients.length) continue;
+    const main = mainEntry(recipe);
+    if (main.id === last) {
+      const alternative = [...recipe.ingredients]
+        .filter((entry) => {
+          const item = itemOf(catalog, entry.id);
+          return entry.id !== main.id &&
+            !(item?.proteinGroup && previous.includes(item.proteinGroup));
+        })
+        .sort((a, b) =>
+          (itemOf(catalog, b.id)?.per100.protein ?? 0) -
+          (itemOf(catalog, a.id)?.per100.protein ?? 0)
+        )[0];
+      if (alternative) alternative.amount = main.amount + 1;
+      else {
+        const added = unblockedMain(catalog, profile, previous, last);
+        if (added) {
+          recipe.ingredients.push({ id: added.id, amount: main.amount + 1 });
+        }
+      }
+    }
+    last = mainEntry(recipe).id;
+  }
+  return recipes;
 }
 function mealNutrition(recipe: Recipe, catalog: Ingredient[]) {
   const nutrition = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
@@ -179,6 +303,16 @@ function keepMainLargest(recipe: Recipe, mainId?: string) {
 function allowedItems(profile: Profile, catalog: Ingredient[]) {
   return catalog.filter((item) => allowed(profile, item));
 }
+function avoidNewFish(profile: Profile) {
+  return profile.preferences.some((preference) =>
+    /do not buy more frozen salmon|salmon until explicitly requested/i.test(
+      preference,
+    )
+  );
+}
+function recipeHasFish(recipe: Recipe, catalog: Ingredient[]) {
+  return recipe.ingredients.some((entry) => itemOf(catalog, entry.id)?.proteinGroup === "fish");
+}
 function chooseMain(
   recipe: Recipe,
   catalog: Ingredient[],
@@ -194,11 +328,15 @@ function chooseMain(
     item.proteinGroup && !previous.includes(item.proteinGroup)
   );
   const grains = usable.filter((item) => item.proteinGroup === "grain");
+  const mains = usable.filter((item) =>
+    !(avoidNewFish(profile) && item.proteinGroup === "fish" &&
+      !recipeHasFish(recipe, catalog))
+  );
   const preferred = recipe.meal === "breakfast"
     ? grains.find((item) => /oat|havre/i.test(item.name)) ??
       grains.sort((a, b) => b.per100.carbs - a.per100.carbs)[0] ??
-      usable.sort((a, b) => b.per100.protein - a.per100.protein)[0]
-    : usable.sort((a, b) => b.per100.protein - a.per100.protein)[0];
+      mains.sort(cheaperFish)[0]
+    : mains.sort(cheaperFish)[0];
   const existing = recipe.ingredients
     .filter((entry) => {
       const item = itemOf(catalog, entry.id);
@@ -230,7 +368,26 @@ function addHelper(
   profile: Profile,
   predicate: (item: Ingredient) => boolean,
 ) {
-  const item = allowedItems(profile, catalog).find(predicate);
+  const rank = (item: Ingredient) =>
+    item.proteinGroup === "dairy"
+      ? 0
+      : item.proteinGroup === "plant"
+      ? 1
+      : item.proteinGroup === "fish"
+      ? 3
+      : 2;
+  const existing = recipe.ingredients
+    .map((entry) => itemOf(catalog, entry.id))
+    .filter((item): item is Ingredient => !!item && allowed(profile, item) && predicate(item))
+    .sort((a, b) => rank(a) - rank(b) || cheaperFish(a, b) || b.per100.carbs - a.per100.carbs)[0];
+  if (existing) return existing;
+  const item = allowedItems(profile, catalog)
+    .filter(predicate)
+    .filter((candidate) =>
+      !(avoidNewFish(profile) && candidate.proteinGroup === "fish" &&
+        !recipeHasFish(recipe, catalog))
+    )
+    .sort((a, b) => rank(a) - rank(b) || cheaperFish(a, b) || b.per100.carbs - a.per100.carbs)[0];
   if (!item || recipe.ingredients.some((entry) => entry.id === item.id)) {
     return item;
   }
@@ -261,7 +418,7 @@ function fitMeal(
       profile,
       (item) => item.proteinGroup === "dairy" && item.per100.protein >= 10,
     );
-    addHelper(recipe, catalog, profile, (item) => item.per100.protein >= 15);
+    addHelper(recipe, catalog, profile, (item) => item.per100.protein >= 10);
   }
   if (start.carbs < target.carbs * 0.85) {
     addHelper(recipe, catalog, profile, (item) => item.per100.carbs >= 50);
@@ -362,6 +519,64 @@ function fitMeal(
   if (!inTolerance(mealNutrition(recipe, catalog), target, 0.15)) {
     searchFit(recipe, target, catalog, mainId);
   }
+  if (!inTolerance(mealNutrition(recipe, catalog), target, 0.15)) {
+    nudgeFit(recipe, target, catalog, mainId);
+  }
+  recoverProtein(recipe, target, catalog, profile, mainId);
+  if (!inTolerance(mealNutrition(recipe, catalog), target, 0.15)) {
+    nudgeFit(recipe, target, catalog, mainId);
+  }
+}
+function recoverProtein(
+  recipe: Recipe,
+  target: Macros,
+  catalog: Ingredient[],
+  profile: Profile,
+  mainId: string,
+) {
+  for (let i = 0; i < 20; i++) {
+    const nutrition = mealNutrition(recipe, catalog);
+    if (nutrition.protein >= target.protein * 0.85) return;
+    const helper = addHelper(
+      recipe,
+      catalog,
+      profile,
+      (item) => item.proteinGroup === "dairy" && item.per100.protein >= 10,
+    ) ?? addHelper(recipe, catalog, profile, (item) => item.per100.protein >= 6);
+    const entry = recipe.ingredients.find((item) => item.id === helper?.id);
+    const main = recipe.ingredients.find((item) => item.id === mainId) ??
+      mainEntry(recipe);
+    if (!entry || !helper) return;
+    const gap = target.protein * 0.9 - nutrition.protein;
+    entry.amount += Math.max(10, gap / (helper.per100.protein / 100));
+    if (entry.id !== main.id && entry.amount >= main.amount) {
+      main.amount = entry.amount + 1;
+    }
+    keepMainLargest(recipe, main.id);
+  }
+}
+function nudgeFit(
+  recipe: Recipe,
+  target: Macros,
+  catalog: Ingredient[],
+  mainId: string,
+) {
+  for (let i = 0; i < 40; i++) {
+    const nutrition = mealNutrition(recipe, catalog);
+    if (inTolerance(nutrition, target, 0.15)) return;
+    const worst = keys.map((k) => ({
+      k,
+      gap: target[k] ? (nutrition[k] - target[k]) / target[k] : 0,
+    })).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap))[0]!;
+    const ranked = [...recipe.ingredients].sort((a, b) =>
+      (itemOf(catalog, b.id)?.per100[worst.k] ?? 0) -
+      (itemOf(catalog, a.id)?.per100[worst.k] ?? 0)
+    );
+    const chosen = ranked[0];
+    if (!chosen) return;
+    chosen.amount = Math.max(1, chosen.amount * (worst.gap > 0 ? 0.97 : 1.03));
+    keepMainLargest(recipe, mainId);
+  }
 }
 function spacedAmounts(min: number, max: number, count: number) {
   if (max <= min) return [Math.max(1, Math.round(min))];
@@ -380,8 +595,18 @@ function searchFit(
   mainId: string,
 ) {
   const main = recipe.ingredients.find((entry) => entry.id === mainId);
-  if (!main || recipe.ingredients.length > 5) return;
-  const sides = recipe.ingredients.filter((entry) => entry.id !== mainId);
+  if (!main) return;
+  const sides = recipe.ingredients.length > 5
+    ? recipe.ingredients
+      .filter((entry) => entry.id !== mainId)
+      .sort((a, b) => {
+        const left = itemOf(catalog, a.id)?.per100;
+        const right = itemOf(catalog, b.id)?.per100;
+        const score = (item?: Macros) => item ? Math.max(item.protein, item.carbs, item.fat) : 0;
+        return score(right) - score(left);
+      })
+      .slice(0, 2)
+    : recipe.ingredients.filter((entry) => entry.id !== mainId);
   const original = recipe.ingredients.map((entry) => ({ ...entry }));
   const start = Math.max(40, Math.round(main.amount));
   const mainValues = spacedAmounts(Math.max(40, start - 40), start + 80, 16);
@@ -410,6 +635,13 @@ function searchFit(
     entry.amount = original[index]!.amount;
   }
 }
+function capFish(recipe: Recipe, catalog: Ingredient[]) {
+  for (const entry of recipe.ingredients) {
+    if (itemOf(catalog, entry.id)?.proteinGroup === "fish" && entry.amount > 140) {
+      entry.amount = 140;
+    }
+  }
+}
 function fitDay(
   input: unknown,
   profile: Profile,
@@ -422,7 +654,9 @@ function fitDay(
     if (!Array.isArray(recipe.ingredients) || !recipe.ingredients.length) {
       continue;
     }
+    capFish(recipe, catalog);
     fitMeal(recipe, profile, catalog, previous);
+    capFish(recipe, catalog);
   }
   return recipes;
 }
@@ -461,16 +695,26 @@ export async function generateDay(
   previous: Progress = { attempt: 0 },
   used: string[] = [],
   previousProteins: string[] = [],
+  previousMain = "",
 ) {
   if (previous.meals) {
     try {
       return {
         status: "ready" as const,
-        meals: rejectProteins(
-          rejectRepeats(validateDay(previous.meals, profile, catalog), used),
+        meals: rejectFishCap(
+          rejectMains(
+            rejectProteins(
+              rejectRepeats(validateDay(previous.meals, profile, catalog), used),
+              catalog,
+              previousProteins,
+            ),
+            catalog,
+            profile,
+            previousProteins,
+            previousMain,
+          ),
           catalog,
-          previousProteins,
-        ),
+        ) as Meal[],
       };
     } catch (e) {
       previous = {
@@ -518,29 +762,70 @@ export async function generateDay(
     try {
       parsed = JSON.parse(response);
       try {
-        meals = rejectProteins(
-          rejectRepeats(validateDay(parsed, profile, catalog), used),
+        meals = rejectFishCap(
+          rejectMains(
+            rejectProteins(
+              rejectRepeats(validateDay(parsed, profile, catalog), used),
+              catalog,
+              previousProteins,
+            ),
+            catalog,
+            profile,
+            previousProteins,
+            previousMain,
+          ),
           catalog,
-          previousProteins,
-        );
+        ) as Meal[];
       } catch (e) {
         if (
           !(e instanceof Error) ||
           !(e.message.includes("outside tolerance") ||
             e.message === "Repeated protein" ||
+            e.message === "Repeated main ingredient" ||
+            e.message === "Salmon portion exceeded" ||
             e.message === "Cooking time exceeded")
         ) throw e;
         const repaired = fitDay(
-          repairCookingTime(parsed, profile),
+          separateMains(
+            fitDay(
+              separateMains(
+                stripBlockedProteins(
+                  repairCookingTime(parsed, profile) as Recipe[],
+                  catalog,
+                  previousProteins,
+                ),
+                catalog,
+                profile,
+                previousProteins,
+                previousMain,
+              ) as Recipe[],
+              profile,
+              catalog,
+              previousProteins,
+            ) as Recipe[],
+            catalog,
+            profile,
+            previousProteins,
+            previousMain,
+          ),
           profile,
           catalog,
           previousProteins,
         );
-        meals = rejectProteins(
-          rejectRepeats(validateDay(repaired, profile, catalog), used),
+        meals = rejectFishCap(
+          rejectMains(
+            rejectProteins(
+              rejectRepeats(validateDay(repaired, profile, catalog), used),
+              catalog,
+              previousProteins,
+            ),
+            catalog,
+            profile,
+            previousProteins,
+            previousMain,
+          ),
           catalog,
-          previousProteins,
-        );
+        ) as Meal[];
       }
     } catch (e) {
       reason = e instanceof SyntaxError

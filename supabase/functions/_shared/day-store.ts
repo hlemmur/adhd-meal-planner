@@ -9,6 +9,7 @@ export async function planDay(
   generate: MealGenerator,
   used: string[] = [],
   previousProteins: string[] = [],
+  previousMain = "",
 ) {
   const key = { p_chat: chat, p_run: run };
   const previous = await rpc("load_day", key) as (Progress & { revision: number }) | null;
@@ -24,5 +25,6 @@ export async function planDay(
     previous ?? undefined,
     used,
     previousProteins,
+    previousMain,
   );
 }

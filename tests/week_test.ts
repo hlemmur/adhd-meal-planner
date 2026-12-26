@@ -155,6 +155,17 @@ Deno.test("prefer feasible lower-cost alternatives and reserve cooked leftovers 
   const choice = chooseWeek({ ...input, stock: [{ ...stock[0]!, amount: 450 }] }, [days, cheaper]);
   if (choice.cartOre !== 13000) throw Error("did not compare alternatives");
 });
+Deno.test("consecutive dairy breakfasts are allowed while consecutive fish dinners are rejected", () => {
+  const dairyCatalog = catalog.map((item) => ({ ...item, proteinGroup: "dairy" }));
+  planWeek({ ...input, catalog: dairyCatalog, stock: [] });
+  const fishCatalog = catalog.map((item) => ({ ...item, proteinGroup: "fish" }));
+  try {
+    planWeek({ ...input, catalog: fishCatalog, stock: [] });
+  } catch {
+    return;
+  }
+  throw Error("consecutive fish accepted");
+});
 Deno.test("reject renamed duplicates, adjacent main ingredients and consecutive protein groups", () => {
   const duplicate = structuredClone(days);
   duplicate[0]![2] = {

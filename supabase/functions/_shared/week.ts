@@ -149,8 +149,21 @@ function variety(meals: Meal[][], catalog: Product[]) {
       if (main === lastMain) throw Error("Repeated main ingredient");
       lastMain = main;
       const protein = catalog.find((i) => i.id === main)?.proteinGroup;
-      if (protein && previousProteins.has(protein)) throw Error("Repeated protein");
-      if (protein) proteins.add(protein);
+      const rotatingMain = !!protein && protein !== "dairy" && protein !== "grain" &&
+        protein !== "starch" && protein !== "vegetable";
+      if (protein && rotatingMain && previousProteins.has(protein)) {
+        throw Error("Repeated protein");
+      }
+      if (protein && rotatingMain) proteins.add(protein);
+      for (const item of meal.ingredients) {
+        const side = catalog.find((i) => i.id === item.id)?.proteinGroup;
+        const rotating = side === "fish" || side === "plant" ||
+          side === "poultry" || side === "beef";
+        if (side && rotating && item.amount >= 40 && previousProteins.has(side)) {
+          throw Error("Repeated protein");
+        }
+        if (side && rotating && item.amount >= 40) proteins.add(side);
+      }
     }
     previousProteins = proteins;
   }
