@@ -1,7 +1,8 @@
 import { render, type State } from "./checklist.ts";
 import { geminiGenerator } from "./gemini.ts";
 import { planDay } from "./day-store.ts";
-import { planWeek, type Product } from "./week.ts";
+import { planWeek } from "./week.ts";
+import { freshCatalog } from "./week-store.ts";
 import { rpc } from "./rpc.ts";
 import type { Profile } from "./profile.ts";
 import type { ShoppingContext } from "./bea.ts";
@@ -19,7 +20,17 @@ export async function replaceMeal(chat: number, state: State, action: string) {
       text: "Food spending is over budget. Check /inventory before planning more purchases.",
     }];
   }
-  const catalog = state.catalog as Product[];
+  const now = new Date().toISOString();
+  const context: ShoppingContext = {
+    now,
+    shoppingDate: new Intl.DateTimeFormat("sv-SE", { timeZone: profile.timezone }).format(
+      new Date(now),
+    ),
+    channel: "store",
+    member: false,
+    selfScan: false,
+  };
+  const catalog = await freshCatalog(chat, context);
   const generate = geminiGenerator(
     Deno.env.get("GEMINI_API_KEY") ?? "",
     Deno.env.get("GEMINI_MODEL") ?? "",
@@ -54,16 +65,6 @@ export async function replaceMeal(chat: number, state: State, action: string) {
   }
   const days = structuredClone(state.plan.meals);
   days[day]![index] = candidate;
-  const now = new Date().toISOString();
-  const context: ShoppingContext = {
-    now,
-    shoppingDate: new Intl.DateTimeFormat("sv-SE", { timeZone: profile.timezone }).format(
-      new Date(now),
-    ),
-    channel: "store",
-    member: false,
-    selfScan: false,
-  };
   let plan;
   try {
     plan = planWeek({

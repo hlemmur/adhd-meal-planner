@@ -1,4 +1,5 @@
 import {
+  currentPack,
   estimateFromHistory,
   parseBea,
   pricePacks,
@@ -107,6 +108,30 @@ Deno.test("read only the offer array from a page with unrelated JavaScript", () 
     '"usesLeft":undefined,"condition":""',
   );
   if (parseBea(page, now).length !== 1) throw Error("missing offer");
+});
+Deno.test("Sunday pricing uses exact eligible offers and conservative estimates for stale staples", () => {
+  const promo = parseBea(html(offer), now)[0]!;
+  const staple = {
+    ...promo,
+    id: "staple",
+    validTo: "",
+    member: false,
+    selfScan: false,
+    bundle: 1,
+    bundleOre: 4585,
+  };
+  const matched = currentPack(staple, [promo], context);
+  if (!matched || pricePacks(matched, 2, context)?.ore !== 7500) throw Error("offer missing");
+  const other = currentPack(staple, [{ ...promo, ean: ["456"] }], context);
+  if (!other || pricePacks(other, 2, context)?.ore !== 9170) throw Error("wrong product");
+  const later = { ...context, now: "2026-12-29T10:00:00Z", shoppingDate: "2026-12-29" };
+  const estimate = currentPack(staple, [], later);
+  if (
+    !estimate?.estimate || estimate.regularOre !== 5044 || pricePacks(estimate, 2, later)?.bundles
+  ) throw Error("stale staple");
+  if (currentPack(staple, [], { ...later, now: "2026-02-01T10:00:00Z" })) {
+    throw Error("future evidence");
+  }
 });
 Deno.test("eligible bundles respect the purchase cap, membership and checkout method", () => {
   const item = parseBea(html(offer), now)[0]!;
