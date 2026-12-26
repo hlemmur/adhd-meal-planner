@@ -7,3 +7,14 @@ Keep fixed synthetic inputs in version control. Put generated reports in
 `evals/results/` (ignored). Never record real user profiles or API keys.
 The runner must respect `EVAL_MAX_MODEL_CALLS` and `EVAL_CONCURRENCY`, report model
 and prompt versions, and distinguish safe rejection from successful generation.
+
+The five feasible weekly profiles each run twice. Two additional negative controls
+check an impossible budget and a duplicate dish. A successful live run requires
+at least eight valid weeks, no deferred calls, all day and receipt checks, and
+the [human review](human-review.md). Day refusals and receipt checks use fixed
+inputs. Only feasible day and week generation calls the model.
+
+The minimum is 73 calls (three day cases and ten weeks of seven days).
+Allow extra calls for repairs and alternate baskets only within verified free quota.
+The runner is serial. A smaller cap returns a non-pass before contacting Gemini.
+Offline results go to `offline.json`. Live results go to `latest.json`.

@@ -1,6 +1,6 @@
 export type Macros = { kcal: number; protein: number; fat: number; carbs: number };
 export type Profile = {
-  store: "BEA";
+  store: string;
   exclusions: string[];
   preferences: string[];
   equipment: string[];

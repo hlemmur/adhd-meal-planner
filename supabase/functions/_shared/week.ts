@@ -1,4 +1,14 @@
-import { type Ingredient, type Meal, validateDay } from "./day.ts";
+import {
+  allowed,
+  checkVariety,
+  type DayConstraints,
+  type Ingredient,
+  mainIngredient,
+  mainProtein,
+  type Meal,
+  signature,
+  validateDay,
+} from "./day.ts";
 import { type Observation, pricePacks, type ShoppingContext } from "./bea.ts";
 import type { Profile } from "./profile.ts";
 export type Stock = {
@@ -34,7 +44,12 @@ type DayResult = { status: "ready"; meals: unknown } | { status: "deferred" } | 
 };
 export async function generateWeek(
   input: Omit<WeekInput, "days">,
-  generate: (index: number, context: string, attempt: number) => Promise<DayResult>,
+  generate: (
+    index: number,
+    context: string,
+    attempt: number,
+    limits: DayConstraints,
+  ) => Promise<DayResult>,
   completed: unknown[] = [],
 ) {
   const candidates: unknown[][] = [];
@@ -42,45 +57,93 @@ export async function generateWeek(
   for (let attempt = 0; attempt < 3; attempt++) {
     const days = attempt === 0 ? [...completed] : [];
     const history = input.history ?? [];
+    let retries = 0;
     while (days.length < 7) {
-      const result = await generate(
-        days.length,
-        JSON.stringify({
-          previousMeals: [...history, ...days.flat()].map((meal) => {
-            const r = meal as Meal;
-            return { title: r.title, ingredients: r.ingredients, cuisine: r.cuisine };
-          }),
-          remainingDays: 7 - days.length,
-          feedback: input.feedback,
-          prioritise: input.stock.filter((s) =>
-            s.confidence === "confirmed" && !s.unsafe && s.amount > 0
-          ).map((s) => ({
-            id: s.ingredient,
-            amount: s.amount,
-            expires: s.expires,
-            opened: s.opened,
-          })),
-          preferLowCost: true,
-          avoidRepeats: true,
-          rotateProteins: true,
-          preferredCuisineCount: 4,
-          previousError: attempt ? reason : undefined,
-          budgetOre: Math.max(0, Math.floor(input.profile.budgetSek * 80) - input.spentOre),
-          packs: input.catalog.map((i) => ({
+      let prefix;
+      try {
+        prefix = planPrefix({ ...input, days });
+      } catch (error) {
+        return {
+          status: "failed" as const,
+          reason: error instanceof Error ? error.message : "Invalid week",
+        };
+      }
+      const limits = rotation(prefix.meals, input.catalog);
+      const week = {
+        previousMeals: [...history, ...prefix.meals.flat()].map((
+          { title, ingredients, cuisine },
+        ) => ({ title, ingredients, cuisine })),
+        remainingDays: 7 - days.length,
+        feedback: input.feedback,
+        prioritise: input.stock.filter((s) =>
+          s.confidence === "confirmed" && !s.unsafe && s.amount > 0 &&
+          (!s.leftover || s.expires) &&
+          (!s.expires || s.expires >= datePlus(prefix.start, days.length)) &&
+          input.catalog.some((i) =>
+            i.id === s.ingredient && i.unit === s.unit && allowed(input.profile, i)
+          )
+        ).map((s) => ({
+          id: s.ingredient,
+          amount: s.amount -
+            prefix.reservations.filter((r) => r.lot === s.id).reduce((n, r) => n + r.amount, 0),
+          expires: s.expires,
+          opened: s.opened,
+        })).filter((s) => s.amount > 0),
+        preferLowCost: true,
+        avoidRepeats: true,
+        rotateProteins: true,
+        preferredCuisineCount: 4,
+        previousError: attempt || retries ? reason : undefined,
+        cartOre: prefix.cartOre,
+        remainingOre: prefix.remainingOre,
+        dailySpendGuideOre: Math.floor(prefix.remainingOre / (7 - days.length)),
+        budgetOre: Math.max(
+          0,
+          Math.floor(input.profile.budgetSek * 80) - input.spentOre - prefix.cartOre,
+        ),
+        packs: input.catalog.filter((i) => allowed(input.profile, i)).map((i) => {
+          const line = prefix.cart.find((c) => c.id === i.id);
+          return {
             id: i.id,
             packSize: i.pack?.packSize,
             regularOre: i.pack?.regularOre,
+            unit: i.unit,
+            firstPackOre: i.pack ? pricePacks(i.pack, 1, input.context)?.ore : null,
+            bundle: i.pack?.bundle,
+            bundleOre: i.pack ? pricePacks(i.pack, i.pack.bundle, input.context)?.ore : null,
+            remainder: line ? line.packs * line.pack.packSize - line.amount : 0,
             proteinGroup: i.proteinGroup,
-          })),
+            rotateProtein: i.rotateProtein,
+            stock: i.pack?.stock,
+          };
         }),
-        attempt,
-      );
+      };
+      const check = (meals: Meal[]) => {
+        planPrefix({ ...input, days: [...days, meals] });
+      };
+      const result = await generate(days.length, JSON.stringify(week), attempt, {
+        ...limits,
+        week,
+        check,
+      });
       if (result.status === "deferred") return result;
       if (result.status === "failed") {
         reason = result.reason ?? "Invalid day";
+        if (!candidates.length) return { status: "failed" as const, reason };
         break;
       }
-      days.push(result.meals);
+      try {
+        const meals = validateDay(result.meals, input.profile, input.catalog);
+        check(meals);
+        days.push(meals);
+        retries = 0;
+      } catch (e) {
+        reason = e instanceof Error ? e.message : "Invalid day";
+        if (++retries >= 3) {
+          if (!candidates.length) return { status: "failed" as const, reason };
+          break;
+        }
+      }
     }
     if (days.length < 7) continue;
     try {
@@ -132,61 +195,40 @@ export function weekForPurchase(date: string) {
   const day = new Date(date + "T00:00:00Z").getUTCDay();
   return datePlus(date, day === 0 ? 1 : 1 - day);
 }
-function signature(meal: Meal) {
-  return meal.ingredients.map((i) => i.id).sort().join("|");
+function rotation(days: Meal[][], catalog: Product[]): DayConstraints {
+  const previous = days.at(-1) ?? [];
+  const last = previous.at(-1);
+  return {
+    used: days.flat().map(signature),
+    previousMain: last ? mainIngredient(last) : "",
+    previousProteins: [
+      ...new Set(previous.map((m) => mainProtein(m, catalog)).filter((g): g is string => !!g)),
+    ],
+  };
 }
-function variety(meals: Meal[][], catalog: Product[]) {
-  const seen = new Set<string>();
-  let lastMain = "";
-  let previousProteins = new Set<string>();
-  for (const day of meals) {
-    const proteins = new Set<string>();
-    for (const meal of day) {
-      const key = signature(meal);
-      if (seen.has(key)) throw Error("Repeated dish");
-      seen.add(key);
-      const main = meal.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b).id;
-      if (main === lastMain) throw Error("Repeated main ingredient");
-      lastMain = main;
-      const protein = catalog.find((i) => i.id === main)?.proteinGroup;
-      const rotatingMain = !!protein && protein !== "dairy" && protein !== "grain" &&
-        protein !== "starch" && protein !== "vegetable";
-      if (protein && rotatingMain && previousProteins.has(protein)) {
-        throw Error("Repeated protein");
-      }
-      if (protein && rotatingMain) proteins.add(protein);
-      for (const item of meal.ingredients) {
-        const side = catalog.find((i) => i.id === item.id)?.proteinGroup;
-        const rotating = side === "fish" || side === "plant" ||
-          side === "poultry" || side === "beef";
-        if (side && rotating && item.amount >= 40 && previousProteins.has(side)) {
-          throw Error("Repeated protein");
-        }
-        if (side && rotating && item.amount >= 40) proteins.add(side);
-      }
-    }
-    previousProteins = proteins;
-  }
+export function planWeek(input: WeekInput) {
+  if (input.days.length !== 7) throw Error("Invalid week or spending");
+  return planPrefix(input);
 }
-export function planWeek(
-  {
-    profile,
-    days,
-    catalog,
-    stock,
-    context,
-    spentOre,
-    history = [],
-    completed = [],
-    start: weekStart,
-  }: WeekInput,
-) {
-  if (days.length !== 7 || !Number.isSafeInteger(spentOre) || spentOre < 0) {
+function planPrefix({
+  profile,
+  days,
+  catalog,
+  stock,
+  context,
+  spentOre,
+  history = [],
+  completed = [],
+  start: weekStart,
+}: WeekInput) {
+  if (days.length > 7 || !Number.isSafeInteger(spentOre) || spentOre < 0) {
     throw Error("Invalid week or spending");
   }
   const start = weekStart ?? weekForPurchase(context.shoppingDate);
   const meals = days.map((day) => validateDay(day, profile, catalog));
-  variety(meals, catalog);
+  for (const [index, day] of meals.entries()) {
+    checkVariety(day, catalog, rotation(meals.slice(0, index), catalog));
+  }
   const recent = new Set(history.map(signature));
   if (new Set(stock.map((s) => s.id)).size !== stock.length) throw Error("Duplicate stock lot");
   const lots = stock.filter((s) =>

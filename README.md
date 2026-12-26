@@ -87,6 +87,12 @@ Copy `.catalog.json.example` to ignored `.catalog.json` and replace the syntheti
 rows with verified nutrition records and BEA pack prices. Run `npm run catalog:import`
 before the first Sunday proposal.
 
+Set `proteinGroup` per product to identify comparable sources of protein. Groups
+rotate by protein contribution across adjacent days. Set `rotateProtein` to false
+for supporting staples. The planner uses the supplied nutrition and pack evidence
+and supports other store data through the same input contract. The pilot adapter
+and provisioning remain ICA BEA specific.
+
 Point Telegram at `/functions/v1/telegram` with the configured webhook secret.
 Invoke `/functions/v1/telegram-worker` by POST with the separate
 `x-job-secret` header for each queued update. The worker sends one reply per

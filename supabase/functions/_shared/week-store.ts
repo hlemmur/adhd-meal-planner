@@ -1,7 +1,6 @@
 import { planDay } from "./day-store.ts";
 import type { MealGenerator } from "./day.ts";
 import { generateWeek, weekForPurchase, type WeekInput } from "./week.ts";
-import { geminiGenerator } from "./gemini.ts";
 import type { Profile } from "./profile.ts";
 import { rpc } from "./rpc.ts";
 import type { State } from "./checklist.ts";
@@ -38,6 +37,7 @@ export async function proposeSunday(
   chat: number,
   date: string,
 ): Promise<State | "deferred" | string> {
+  const { geminiGenerator } = await import("./gemini.ts");
   const profile = await rpc("pilot_profile", { p_chat: chat }) as Profile;
   const catalog = await rpc("latest_catalog", { p_chat: chat }) as WeekInput["catalog"] | null;
   if (!catalog?.length) return "Add ingredient prices before Sunday planning.";
@@ -69,50 +69,24 @@ export function planStoredWeek(
   run: string,
   input: Omit<WeekInput, "days">,
   generate: MealGenerator,
+  database = rpc,
 ) {
+  let called = false;
   return generateWeek(
     input,
-    (index, history, attempt) => {
-      const week = JSON.parse(history) as {
-        previousMeals?: { ingredients?: { id: string; amount: number }[] }[];
-      };
-      const previousMeals = week.previousMeals ?? [];
-      const used = previousMeals.map((meal) =>
-        (meal.ingredients ?? []).map((item) => item.id).sort().join("|")
-      );
-      const previousProteins = [
-        ...new Set(
-          previousMeals.slice(-3).flatMap((meal) => {
-            const ingredients = meal.ingredients ?? [];
-            const main = [...ingredients].sort((a, b) => b.amount - a.amount)[0];
-            return ingredients.flatMap((item) => {
-              const protein = input.catalog.find((entry) => entry.id === item.id)
-                ?.proteinGroup;
-              const rotating = !!protein && protein !== "dairy" && protein !== "grain" &&
-                protein !== "starch" && protein !== "vegetable";
-              return protein && rotating &&
-                  (item.id === main?.id ||
-                    ((protein === "fish" || protein === "plant" || protein === "poultry" ||
-                      protein === "beef") && item.amount >= 40))
-                ? [protein]
-                : [];
-            });
-          }),
-        ),
-      ];
-      const lastMeal = previousMeals.at(-1);
-      const previousMain =
-        [...(lastMeal?.ingredients ?? [])].sort((a, b) => b.amount - a.amount)[0]?.id ?? "";
-      return planDay(
+    (index, _history, attempt, limits) =>
+      called ? Promise.resolve({ status: "deferred" as const }) : planDay(
         chat,
         run + ":" + attempt + ":" + index,
         input.profile,
         input.catalog,
-        (prompt) => generate(JSON.stringify({ day: JSON.parse(prompt), week })),
-        used,
-        previousProteins,
-        previousMain,
-      );
-    },
+        (prompt) => {
+          if (called) return Promise.reject({ status: 429 });
+          called = true;
+          return generate(prompt);
+        },
+        limits,
+        database,
+      ),
   );
 }

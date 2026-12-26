@@ -10,5 +10,6 @@ Score each published eval recipe from 1 to 5. Automated validators do not prove 
 | Effort    | Too much work  | Manageable         | Fits a tired weekday         |
 
 Record scores in `evals/results/human-review.json` as
-`[{ "clarity": 4, "appeal": 4, "variety": 4, "effort": 4 }]`.
+`{ "runId": "<runId from latest.json>", "scores": [{ "clarity": 4, "appeal": 4, "variety": 4, "effort": 4 }] }`.
+Review the synthetic recipes in `latest.json` and run `npm run eval:review` to rescore that run locally without more model calls.
 Each dimension must average at least 4 before the weekly eval can pass.
