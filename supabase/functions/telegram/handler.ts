@@ -2,6 +2,7 @@ export function webhook(
   secret: string,
   chatId: number,
   enqueue: (id: number, payload: unknown) => Promise<void>,
+  answer?: (id: string) => Promise<void>,
 ) {
   return async (request: Request) => {
     if (request.method !== "POST") return new Response(null, { status: 405 });
@@ -30,6 +31,9 @@ export function webhook(
       return new Response(null, { status: 400 });
     }
     try {
+      if (callback && answer && typeof callback.id === "string") {
+        await answer(callback.id).catch(() => {});
+      }
       await enqueue(update.update_id, callback ?? message);
       return new Response(null, { status: 200 });
     } catch {

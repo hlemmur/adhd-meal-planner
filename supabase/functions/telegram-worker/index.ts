@@ -101,7 +101,7 @@ Deno.serve(async (request) => {
             signal: AbortSignal.timeout(10000),
           },
         );
-        if (!result.ok || !(await result.json()).ok) throw Error("Callback answer failed");
+        if (!result.ok || !(await result.json()).ok) return;
       },
     );
     const scheduled = await runSchedule(chat, rpc, send, (date) => proposeSunday(chat, date));

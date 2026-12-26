@@ -38,6 +38,7 @@ export async function drain(
     job = { id: job.id, lease: job.lease, ...result };
   }
   const body = reply(job);
+  if (job.callback && answer) await answer(job.callback).catch(() => {});
   if (job.view === "replace" && job.state && job.action && replace) {
     await deliver(await replace(job.state, job.action), (message) => send(message));
   } else if (job.view && job.view !== "receipt" && job.state) {
@@ -46,7 +47,6 @@ export async function drain(
       (message: Message) => send(message),
     );
   } else await send(body);
-  if (job.callback && answer) await answer(job.callback);
   if (job.id !== undefined) await rpc("finish_update", { p_id: job.id, p_lease: job.lease });
   return true;
 }
