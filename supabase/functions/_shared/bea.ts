@@ -1,5 +1,44 @@
 export const beaUrl = "https://www.ica.se/erbjudanden/ica-kvantum-bea-livsmedel-1003686/";
 export type Channel = "store" | "online";
+type PriceEvidence = {
+  kind: "receipt" | "comparable";
+  amount: number;
+  ore: number;
+  ean: string;
+  productType?: string;
+  quality?: string;
+};
+function indirectEvidence(input: Record<string, unknown>, size: number): PriceEvidence | undefined {
+  const { receipt, comparable } = input;
+  if (receipt === undefined && comparable === undefined) return;
+  const row = (receipt ?? comparable) as Record<string, unknown>;
+  const amount = receipt ? row?.amount : row?.packSize;
+  const ore = receipt ? row?.undiscountedOre : row?.regularOre;
+  if (
+    input.regularOre !== undefined || input.channel !== "store" ||
+    (receipt !== undefined && comparable !== undefined) || row?.unit !== input.unit ||
+    typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0 ||
+    typeof ore !== "number" || !Number.isSafeInteger(ore) || ore <= 0
+  ) throw Error("Invalid price evidence");
+  if (receipt) {
+    if (amount % size !== 0 || row.discounted === true) throw Error("Unclear receipt price");
+    return { kind: "receipt", amount, ore, ean: input.ean as string };
+  }
+  if (
+    row.sameTypeAndQuality !== true || typeof row.ean !== "string" ||
+    !/^\d{8,14}$/.test(row.ean) || row.ean === input.ean ||
+    typeof row.productType !== "string" || !row.productType.trim() ||
+    typeof row.quality !== "string" || !row.quality.trim()
+  ) throw Error("Unverified comparable pack");
+  return {
+    kind: "comparable",
+    amount,
+    ore,
+    ean: row.ean,
+    productType: row.productType,
+    quality: row.quality,
+  };
+}
 export function verifiedPack(input: Record<string, unknown>): Observation {
   const {
     ean,
@@ -9,11 +48,14 @@ export function verifiedPack(input: Record<string, unknown>): Observation {
     packSize,
     unit,
     channel,
-    regularOre,
     observedAt,
     source,
     evidence,
   } = input;
+  const indirect = indirectEvidence(input, Number(packSize));
+  const regularOre = indirect
+    ? Math.ceil(indirect.ore * Number(packSize) / indirect.amount)
+    : input.regularOre;
   if (
     typeof ean !== "string" || !/^\d{8,14}$/.test(ean) || typeof name !== "string" ||
     !name.trim() ||
@@ -38,6 +80,7 @@ export function verifiedPack(input: Record<string, unknown>): Observation {
     unit,
     channels: [channel],
     regularOre,
+    indirect,
     observedAt,
     source,
     stock: "unknown",
@@ -64,7 +107,10 @@ export type Observation = {
   stock: "unknown" | "available" | "unavailable";
   regularOre: number | null;
   estimate?: boolean;
-  basis?: { observedAt: string; regularOre: number }[];
+  fallback?: { observedAt: string; source: string; regularOre: number; estimate: boolean };
+  indirect?: PriceEvidence;
+  basis?: { observedAt: string; regularOre: number; source?: string; indirect?: PriceEvidence }[];
+  validFrom?: string;
   validTo: string;
   member: boolean;
   selfScan: boolean;
@@ -75,6 +121,7 @@ export type Observation = {
 };
 type Offer = {
   id: string;
+  validFrom?: string;
   validTo: string;
   condition: string;
   restriction: string;
@@ -144,7 +191,10 @@ export function parseBea(html: string, observedAt: string): Observation[] {
     );
     const limit = item.restriction?.match(/^Max (\d+) köp\/hushåll$/);
     const date = item.validTo?.match(/^(\d{4}-\d\d-\d\d)T00:00:00$/)?.[1];
+    const startDate = item.validFrom?.match(/^(\d{4}-\d\d-\d\d)T00:00:00$/)?.[1];
     if (
+      item.validFrom && (!startDate || !validDate(startDate) || startDate > (date ?? "")) ||
+      date && !validDate(date) ||
       !pack || !price || !date || item.parsedMechanics?.type !== "Standard" || item.condition ||
       item.restriction && !limit || d.disclaimer || d.customerInformation || shop.ecomDisclaimer
     ) continue;
@@ -181,6 +231,7 @@ export function parseBea(html: string, observedAt: string): Observation[] {
       stock: "unknown",
       regularOre: ore(shop.regularPrice) || null,
       validTo: date,
+      validFrom: startDate,
       member: item.traits.includes("Stammis"),
       selfScan: d.isSelfScan,
       bundle,
@@ -205,6 +256,12 @@ export async function refreshBea(
   fetchPage: typeof fetch = fetch,
   now?: string | (() => string),
 ) {
+  const items = await fetchOffers(fetchPage, now);
+  await save(items);
+  return items;
+}
+
+async function fetchOffers(fetchPage: typeof fetch, now?: string | (() => string)) {
   const response = await fetchPage(beaUrl, {
     redirect: "error",
     signal: AbortSignal.timeout(12000),
@@ -212,9 +269,18 @@ export async function refreshBea(
   if (!response.ok) throw Error("BEA source unavailable");
   const html = await response.text();
   const observedAt = typeof now === "function" ? now() : now ?? new Date().toISOString();
-  const items = parseBea(html, observedAt);
-  await save(items);
-  return items;
+  return parseBea(html, observedAt);
+}
+
+export async function sundayOffers(fetchPage: typeof fetch, clock: () => string) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await fetchOffers(fetchPage, clock);
+    } catch {
+      // Only the retailer request is retryable. Database errors must propagate.
+    }
+  }
+  return [];
 }
 
 // Use a single pack identity, never a promotional price or an estimate of an estimate.
@@ -232,7 +298,12 @@ export function estimateFromHistory(
     return age >= 0 && age <= 30 * 86400000 && i.regularOre && i.stock !== "unavailable" &&
       i.packSize === latest.packSize && i.unit === latest.unit &&
       i.ean.join() === latest.ean.join();
-  }).map((i) => ({ observedAt: i.observedAt, regularOre: i.regularOre! }));
+  }).map((i) => ({
+    observedAt: i.observedAt,
+    regularOre: i.regularOre!,
+    source: i.source,
+    indirect: i.indirect,
+  }));
   if (!basis.length) return null;
   return {
     ...latest,
@@ -241,32 +312,70 @@ export function estimateFromHistory(
     stock: "unknown",
     estimate: true,
     basis,
-    regularOre: Math.ceil(Math.max(...basis.map((b) => b.regularOre)) * 1.1),
-    conditions: ["Historical regular price + 10%"],
+    regularOre: Math.ceil(Math.max(...basis.map((b) => b.regularOre)) * 11 / 10),
+    conditions: ["Highest verified pack price + 10%"],
   };
 }
-export function currentPack(staple: Observation, offers: Observation[], ctx: ShoppingContext) {
+export function currentPack(
+  staple: Observation,
+  offers: Observation[],
+  ctx: ShoppingContext,
+  history: Observation[] = [],
+) {
+  if (staple.stock === "unavailable") return null;
   const matched = offers.filter((o) =>
     o.ean.length === 1 && staple.ean.length === 1 && o.ean[0] === staple.ean[0] &&
     o.unit === staple.unit && o.packSize === staple.packSize && o.channels.includes(ctx.channel) &&
     o.validTo >= ctx.shoppingDate && (!o.member || ctx.member) && (!o.selfScan || ctx.selfScan) &&
     pricePacks(o, o.bundle, ctx)?.bundles === 1
   );
-  if (matched.length === 1) return matched[0]!;
-  if (pricePacks(staple, 1, ctx)) return staple;
-  return estimateFromHistory([staple], ctx.now, ctx.channel);
+  const promo = matched.length === 1 ? matched[0] : undefined;
+  if (promo?.regularOre) return promo;
+  const regular = [staple, ...history].filter((row) =>
+    row.ean.length === 1 && row.ean[0] === staple.ean[0] && row.unit === staple.unit &&
+    row.packSize === staple.packSize && !row.estimate && !row.fallback &&
+    row.channels.includes(ctx.channel) &&
+    Date.parse(row.observedAt) <= Date.parse(ctx.now)
+  ).sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
+  const latest = regular[0];
+  if (latest?.stock === "unavailable") return null;
+  const fresh = regular.find((row) => !row.indirect && pricePacks({ ...row, validTo: "" }, 1, ctx));
+  const direct = regular.filter((row) => !row.indirect);
+  const price = fresh
+    ? { ...fresh, validTo: "", validFrom: undefined }
+    : estimateFromHistory(direct, ctx.now, ctx.channel) ??
+      estimateFromHistory(regular, ctx.now, ctx.channel);
+  if (!promo) return price;
+  if (!price?.regularOre) return promo;
+  return {
+    ...promo,
+    regularOre: price.regularOre,
+    basis: price.basis,
+    fallback: {
+      observedAt: price.observedAt,
+      source: price.source,
+      regularOre: price.regularOre,
+      estimate: !!price.estimate,
+    },
+  };
+}
+function validDate(date: string) {
+  const parsed = new Date(date + "T00:00:00Z");
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 export function pricePacks(item: Observation, count: number, ctx: ShoppingContext) {
   const age = Date.parse(ctx.now) - Date.parse(item.observedAt);
   if (
     !Number.isSafeInteger(count) || count <= 0 || !(age >= 0 && age <= 86400000) ||
+    item.indirect && !item.estimate ||
     !item.channels.includes(ctx.channel) || item.stock === "unavailable"
   ) return null;
   if (
-    !/^\d{4}-\d\d-\d\d$/.test(ctx.shoppingDate) || !Number.isSafeInteger(ctx.usedBundles ?? 0) ||
+    !validDate(ctx.shoppingDate) || !Number.isSafeInteger(ctx.usedBundles ?? 0) ||
     (ctx.usedBundles ?? 0) < 0
   ) return null;
   const eligible = !item.estimate && ctx.shoppingDate <= item.validTo &&
+    (!item.validFrom || ctx.shoppingDate >= item.validFrom) &&
     (!item.member || ctx.member) && (!item.selfScan || ctx.selfScan);
   const max = item.limit === null ? Infinity : Math.max(0, item.limit - (ctx.usedBundles ?? 0));
   const bundles = eligible ? Math.min(max, Math.floor(count / item.bundle)) : 0;
@@ -277,7 +386,7 @@ export function pricePacks(item: Observation, count: number, ctx: ShoppingContex
   return {
     ore: total,
     bundles,
-    estimated: !!item.estimate,
+    estimated: !!item.estimate || !!(remaining && item.fallback?.estimate),
     source: item.source,
     stock: item.stock,
   };
