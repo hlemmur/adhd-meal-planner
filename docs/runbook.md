@@ -26,6 +26,30 @@ npm run supabase -- secrets set --env-file .env.functions
 
 Store `consumer_function_url` and `internal_job_secret` in Vault. Cron calls `dispatch_worker` every minute.
 
+Check `cron.job` for the active `meal-planner-worker` and `meal-planner-retention`
+jobs. The latter runs at 03:15 in the Cron timezone. It retains the last 30 days
+of observations, finished deliveries, completed inbox entries, queue archives
+and run details for these two jobs. Check `cron.job_run_details` for failures.
+Pending requests, unfinished deliveries and meal history survive cleanup.
+
+## Private exports and recovery
+
+Schedule `npm run backup` daily from the repository root on the operator's
+computer with the local `.env` and PostgreSQL client available. Keep the
+directory private and encrypted. Verify the newest export before rotating
+older copies. The export can include database secrets and personal data.
+
+For a restore drill, use a throwaway PostgreSQL instance with networking
+disabled. Load the matching application schema, then load the dump's
+`COPY public.pilot` block first, followed by the other application tables
+and public sequence values. The dump's alphabetical order can violate foreign
+keys on a migrated schema. Compare each restored table's row count with its
+source block and check for orphaned deliveries. Destroy the drill instance
+after verification. This checks application data recovery. For a full
+recovery, also verify queue state and configure Vault and Cron separately
+before enabling dispatch. Reconcile pending work against completed deliveries
+before resuming.
+
 ## Failed tasks and rollback
 
 - Inspect unfinished `deliveries` and queued Telegram updates. Retry by invoking `telegram-worker` with `x-job-secret`.

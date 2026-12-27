@@ -1,7 +1,28 @@
 import { operationalLog, retentionCutoff } from "../supabase/functions/_shared/ops.ts";
 import { validateConfiguration } from "../supabase/functions/_shared/config.ts";
+import { writeBackup } from "../scripts/backup.ts";
 
 const allowedImport = /^(?:\.|\/|npm:|jsr:|node:|https?:)/;
+
+Deno.test("private exports restrict access and never overwrite an existing dump", async () => {
+  const root = "tests/.backup-test";
+  await Deno.mkdir(root);
+  try {
+    const directory = root + "/private";
+    const target = directory + "/pilot.sql";
+    await writeBackup(directory, target, new Uint8Array([1]));
+    if (Deno.build.os !== "windows") {
+      for (const [path, expected] of [[directory, 0o700], [target, 0o600]] as const) {
+        if (((await Deno.stat(path)).mode! & 0o777) !== expected) throw Error("unsafe permissions");
+      }
+    }
+    const collision = await writeBackup(directory, target, new Uint8Array([2])).catch((e) => e);
+    if (!(collision instanceof Deno.errors.AlreadyExists)) throw Error("overwritten backup");
+    if ((await Deno.readFile(target))[0] !== 1) throw Error("changed backup");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
 
 async function functionSources(dir: string): Promise<string[]> {
   const files: string[] = [];
