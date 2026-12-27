@@ -56,8 +56,12 @@ Deno.test("full runner uses ten independent weekly runs and rejects incomplete o
   if (count() !== 13 || result.weeks.filter((c) => c.published).length !== 10) {
     throw Error("coverage");
   }
-  const score = () =>
-    summarize(result, [{ clarity: 4, appeal: 4, variety: 4, effort: 4 }], true, "test", Date.now());
+  const rating = { clarity: 4, appeal: 4, variety: 4, effort: 4 };
+  const scores = Object.values(result.recipes).flat(2).map(() => rating);
+  const score = () => summarize(result, scores, true, "test", Date.now());
+  if (summarize(result, [rating], true, "test", Date.now()).pass) {
+    throw Error("A single rating cannot cover the full batch");
+  }
   if (!score().pass || summarize(result, [], true, "test", Date.now()).pass) {
     throw Error("human gate");
   }
@@ -65,7 +69,9 @@ Deno.test("full runner uses ten independent weekly runs and rejects incomplete o
     row.outcome = "fail";
     row.published = false;
     row.kind = "refuse";
+    delete result.recipes[row.id];
   }
+  scores.length = Object.values(result.recipes).flat(2).length;
   if (!score().pass || score().feasibleRate !== .8) throw Error("80% threshold");
   result.weeks.find((r) => r.outcome === "fail")!.deferred = true;
   if (score().pass) throw Error("deferred pass");
