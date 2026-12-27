@@ -1,4 +1,5 @@
 import {
+  dishIdentity,
   evaluateDay,
   generateDay,
   type Ingredient,
@@ -395,4 +396,42 @@ Deno.test("meal and daily nutrition retain signed deviations for each nutrient",
     daily.protein.tier !== 2 || daily.carbs.tier !== 2 ||
     daily.fat.tier !== 3 || daily.kcal.tier !== 1
   ) throw Error("independent tiers");
+});
+
+Deno.test("dish identity ignores titles and garnish but distinguishes preparation", () => {
+  const bowl = {
+    ...day[0]!,
+    method: "pan crisp",
+    style: "bowl",
+    ingredients: [{ id: "grain", amount: 220 }, { id: "beans", amount: 130 }, {
+      id: "lemon",
+      amount: 3,
+    }],
+  };
+  const renamed = {
+    ...bowl,
+    title: "New name",
+    cuisine: "Different",
+    ingredients: [{ id: "beans", amount: 100 }, { id: "grain", amount: 190 }, {
+      id: "parsley",
+      amount: 3,
+    }],
+  };
+  if (dishIdentity(bowl) !== dishIdentity(renamed)) {
+    throw Error("garnish changed identity");
+  }
+  if (
+    dishIdentity(bowl) ===
+      dishIdentity({ ...renamed, method: "bake", style: "cakes" })
+  ) throw Error("distinct preparation lost");
+  if (
+    dishIdentity(bowl) ===
+      dishIdentity({
+        ...renamed,
+        ingredients: [{ id: "grain", amount: 180 }, {
+          id: "fish",
+          amount: 120,
+        }],
+      })
+  ) throw Error("substitution");
 });

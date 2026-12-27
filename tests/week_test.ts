@@ -435,3 +435,87 @@ Deno.test("unfinished Sunday meals reserve stock bought after the previous propo
   const covered = planWeek({ ...input, stock: [expired, ...stock], sunday });
   if (covered.cartOre !== 13000) throw Error("Sunday expiry");
 });
+
+Deno.test("discovery counts actual cooking and skips once per dated slot, including old history", () => {
+  const recipes = planWeek(input).meals.flat();
+  const events = [
+    { date: "2025-01-01", slot: "lunch", status: "done", recipe: recipes[0]! },
+    { date: "2025-01-02", slot: "lunch", status: "liked", recipe: recipes[1]! },
+    ...["2025-05-01", "2025-05-01", "2025-06-02", "2025-08-03"].map((date) => ({
+      date,
+      slot: "lunch",
+      status: "skip",
+      recipe: recipes[2]!,
+    })),
+  ];
+  const plan = planWeek({ ...input, events });
+  if (
+    plan.discovery.familiar !== 1 || plan.discovery.new !== 20 ||
+    plan.discovery.repeatedSkips !== 1 ||
+    plan.recentRepeats !== 0
+  ) throw Error("history or skip count");
+  const duplicate = planWeek({ ...input, events: events.slice(0, 5) });
+  if (duplicate.discovery.repeatedSkips !== 0) throw Error("duplicate skip");
+  try {
+    planWeek({ ...input, events: [{ ...events[0]!, disliked: true }] });
+  } catch (e) {
+    if (String(e).includes("Disliked")) return;
+    throw e;
+  }
+  throw Error("disliked dish included");
+});
+
+Deno.test("Sunday to Monday rotation requires a verified benefit for protein reuse", () => {
+  const prior = [{
+    ...days[0]![0]!,
+    title: "Sunday plate",
+    ingredients: [{ id: "sunday", amount: 100 }],
+  }];
+  const week = {
+    ...input,
+    catalog: [...catalog, { ...catalog[0]!, id: "sunday" }],
+    previousDay: prior,
+    profile: { ...profile, budgetSek: 300 },
+  };
+  const reject = (candidate: Parameters<typeof planWeek>[0]) => {
+    try {
+      planWeek(candidate);
+    } catch (e) {
+      if (String(e).includes("Repeated protein")) return;
+      throw e;
+    }
+    throw Error("unjustified reuse");
+  };
+  reject(week);
+  const opened = {
+    ...stock[0]!,
+    opened: true,
+    expires: "2026-01-05",
+    amount: 160,
+  };
+  const alternative = {
+    ...days[0]![0]!,
+    title: "Different staple",
+    ingredients: [{ id: "food6", amount: 250 }],
+  };
+  const request = { date: "2026-01-05", meal: "breakfast", alternative };
+  reject({
+    ...week,
+    stock: [opened],
+    proteinAlternatives: [{ ...request, alternative: days[0]![0]! }],
+  });
+  const changed = structuredClone(week.days);
+  changed[0]![0]! = alternative;
+  const valid = planWeek({ ...week, days: changed, stock: [opened] });
+  if (valid.reservations.reduce((n, r) => n + r.amount, 0) !== 40) {
+    throw Error("unexpected stock");
+  }
+  const plan = planWeek({
+    ...week,
+    stock: [opened],
+    proteinAlternatives: [{ ...request, alternative: changed[0]![0]! }],
+  });
+  if (plan.proteinExceptions[0]?.usableGramsSaved !== 120) {
+    throw Error("missing benefit");
+  }
+});

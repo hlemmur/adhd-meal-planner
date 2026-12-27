@@ -47,5 +47,10 @@ begin
   if public.meal_action(101,'lunch used 120 g unknown instead of rice')->>'text' not like '%ingredient%' then raise exception 'unknown substitution'; end if;
   perform public.meal_action(101,'lunch liked the crunch');
   if public.meal_history(101,start_day+7)->'feedback'->0->>'comment'<>'lunch liked the crunch' then raise exception 'specific feedback'; end if;
+  if public.meal_history(101,start_day+70)->'events'->0->'recipe'->'ingredients'->0->>'id' is distinct from 'beans'
+    or jsonb_array_length(public.meal_history(101,start_day+70)->'events')<>1
+    or public.meal_history(101,start_day+70)->'history'<>'[]' then raise exception 'actual long-term identity'; end if;
+  perform public.meal_action(101,'lunch disliked the dish');
+  if public.meal_history(101,start_day+70)->'events'->0->>'disliked' is distinct from 'true' then raise exception 'dislike'; end if;
 end $$;
 rollback;
