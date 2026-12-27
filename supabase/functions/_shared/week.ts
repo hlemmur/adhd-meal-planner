@@ -11,6 +11,7 @@ import {
   validateDay,
 } from "./day.ts";
 import { type Observation, pricePacks, type ShoppingContext } from "./bea.ts";
+import { resolveIngredient } from "./catalog.ts";
 import type { Profile } from "./profile.ts";
 import { deviation, nutritionDeviations, nutritionTargets, scale } from "./nutrition.ts";
 export type Stock = {
@@ -288,10 +289,22 @@ function planPrefix({
     if (!pack || pack.unit !== product.unit || pack.packSize <= 0) {
       throw Error("Missing price evidence for " + id);
     }
-    const packs = Math.ceil(amount / pack.packSize);
-    const price = pricePacks(pack, packs, context);
-    if (!price) throw Error("Unpriceable pack " + id);
-    return { id, amount, packs, pack, ...price };
+    const result = resolveIngredient(
+      {
+        id,
+        unit: product.unit,
+        basis: product.basis,
+        amount,
+        usable: 0,
+      },
+      catalog,
+      undefined,
+      context,
+      profile.exclusions,
+    );
+    if (result.status !== "priced") throw Error("Unpriceable pack " + id);
+    const { status: _, missing: __, ...price } = result;
+    return { id, amount, ...price };
   });
   const cartOre = cart.reduce((sum, c) => sum + c.ore, 0);
   const budgetOre = Math.round(profile.budgetSek * 100);

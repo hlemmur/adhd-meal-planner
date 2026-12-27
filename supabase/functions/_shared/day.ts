@@ -32,7 +32,7 @@ function check(report: ReturnType<typeof nutritionDeviations>, meal: string) {
 function present(value: unknown): value is string {
   return typeof value === "string" && !!value.trim();
 }
-export function allowed(profile: Profile, ingredient: Ingredient) {
+export function allowed(profile: Pick<Profile, "exclusions">, ingredient: Ingredient) {
   return !profile.exclusions.some((x) =>
     [ingredient.name, ingredient.proteinGroup ?? "", ...ingredient.tags].some((
       t,

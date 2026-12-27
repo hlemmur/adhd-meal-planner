@@ -76,8 +76,7 @@ Deno.serve(async (request) => {
       send,
       (state, action) => replaceMeal(chat, state, action),
       async (upload, date, state) => {
-        const catalog = state?.catalog ??
-          await rpc("latest_catalog", { p_chat: chat }) as State["catalog"] | null;
+        const catalog = await rpc("master_catalog", { p_chat: chat }) as State["catalog"] | null;
         return purchaseReview(upload, date, state, download, (bytes, mime) =>
           extractReceipt(
             Deno.env.get("GEMINI_API_KEY") ?? "",

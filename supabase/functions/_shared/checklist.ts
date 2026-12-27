@@ -1,4 +1,5 @@
 import type { planWeek } from "./week.ts";
+import type { CatalogIdentity } from "./catalog.ts";
 type Plan = ReturnType<typeof planWeek>;
 type Line = Pick<Plan["cart"][number], "id" | "ore" | "packs" | "estimated" | "stock"> & {
   bundles?: number;
@@ -10,7 +11,7 @@ type Recipe =
 export type State = {
   version: number;
   checked: string[];
-  catalog: { id: string; name: string; unit: string }[];
+  catalog: CatalogIdentity[];
   plan: Pick<Plan, "start" | "cartOre" | "remainingOre" | "spentOre" | "usesMargin"> & {
     cart: Line[];
     meals: Recipe[][];

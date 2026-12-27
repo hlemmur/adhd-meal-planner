@@ -181,3 +181,82 @@ Deno.test("typed purchases and equivalent file extractions have a stable identit
     throw Error("unsafe input");
   }
 });
+
+Deno.test("verified pack names resolve typed and receipt purchases to one identity", async () => {
+  const catalog = [{
+    id: "slv:2475",
+    name: "Ris basmati okokt",
+    unit: "g",
+    pack: { name: "Basmati rice", ean: ["1234567890123"] },
+  }];
+  const keys: string[] = [];
+  const review = (upload: Upload, products = catalog) =>
+    purchaseReview(
+      upload,
+      "2026-01-04",
+      undefined,
+      () => Promise.resolve(new Uint8Array([255, 216])),
+      () =>
+        Promise.resolve(
+          JSON.stringify({
+            ...receipt,
+            lines: [
+              { ...receipt.lines[0], name: "Basmati rice", ingredient: "slv:2475" },
+              receipt.lines[1],
+            ],
+          }),
+        ),
+      (details) => {
+        keys.push(details.key);
+        return Promise.resolve("pending");
+      },
+      products,
+    );
+  await review({ text: "I bought 500 g of Basmati rice for 25 SEK" });
+  await review({ photo: [{ file_id: "sample" }] });
+  if (keys.length !== 2 || keys[0] !== keys[1] || !keys[0]!.includes("slv:2475")) {
+    throw Error("duplicate purchase");
+  }
+  const ambiguous = await review({ text: "bought 500 g Basmati rice 25 SEK" }, [...catalog, {
+    ...catalog[0]!,
+    id: "other",
+  }]);
+  if (ambiguous.confirm) throw Error("ambiguous identity");
+});
+
+Deno.test("unknown receipt items remain pending under the same name as a typed purchase", async () => {
+  const keys: string[] = [];
+  const review = (upload: Upload) =>
+    purchaseReview(
+      upload,
+      "2026-01-04",
+      undefined,
+      () => Promise.resolve(new Uint8Array([255, 216])),
+      () =>
+        Promise.resolve(
+          JSON.stringify({
+            ...receipt,
+            totalOre: 6900,
+            discountOre: 0,
+            lines: [{
+              name: "Cod",
+              unit: "g",
+              amount: 400,
+              ore: 6900,
+              kind: "extra",
+              ingredient: "",
+            }],
+          }),
+        ),
+      (details) => {
+        keys.push(details.key);
+        return Promise.resolve("pending");
+      },
+      [],
+    );
+  const typed = await review({ text: "I bought 400 g of cod for 69 SEK" });
+  const file = await review({ photo: [{ file_id: "sample" }] });
+  if (!typed.confirm || !file.confirm || keys.length !== 2 || keys[0] !== keys[1]) {
+    throw Error("unverified purchase");
+  }
+});
