@@ -12,6 +12,8 @@ import {
 import { nutritionTargets } from "./nutrition.ts";
 import {
   assumedPantry,
+  chooseWeek,
+  OverBudgetError,
   planWeek,
   type Product,
   usableAmount,
@@ -155,7 +157,7 @@ export function buildLayout(
   const packSizes = new Map(products.map((p) => [p.id, p.pack?.packSize ?? 0]));
   const recent = new Set((input.history ?? []).map(signature));
   const known = dishHistory(input.events ?? []);
-  const select = (groupsAllowed?: Set<string>, portion = 1, variety = .25) => {
+  const select = (groupsAllowed?: Set<string>, variety = .25) => {
     const usage = new Map<string, number>();
     const amounts = new Map<string, number>();
     const used = new Set<string>();
@@ -186,7 +188,7 @@ export function buildLayout(
             if (!groupsAllowed || !lightSides.has(item.id) || !pack) {
               return sum + count;
             }
-            const next = (amounts.get(item.id) ?? 0) + item.amount * portion;
+            const next = (amounts.get(item.id) ?? 0) + item.amount;
             return sum + Math.max(0, Math.ceil(next / (pack * 2)) - 1);
           }, 0);
           const penalty = (recent.has(candidate.key) ? 2 : 0) +
@@ -204,14 +206,14 @@ export function buildLayout(
           usage.set(item.id, (usage.get(item.id) ?? 0) + 1);
           amounts.set(
             item.id,
-            (amounts.get(item.id) ?? 0) + item.amount * portion,
+            (amounts.get(item.id) ?? 0) + item.amount,
           );
         }
         today.push({
           ...selected.meal,
           ingredients: selected.meal.ingredients.map(({ id, amount }) => ({
             id,
-            amount: Math.round(amount * portion * 10) / 10,
+            amount: Math.round(amount * 10) / 10,
           })),
         });
         used.add(selected.key);
@@ -253,8 +255,7 @@ export function buildLayout(
     const run of [
       () => select(),
       () => select(lowCost),
-      () => select(lowCost, .92),
-      () => select(undefined, 1, 0),
+      () => select(undefined, 0),
     ]
   ) {
     const result = run();
@@ -360,8 +361,10 @@ export async function writeWeek(
           };
         })
       );
-      const plan = planWeek({ ...input, days });
-      if (plan.varietyLimited) {
+      const plan = layout[0]?.[0]?.concept
+        ? chooseWeek(input, [days])
+        : planWeek({ ...input, days });
+      if (plan.varietyLimited && !layout[0]?.[0]?.concept) {
         throw Error("Use at least four distinct cuisines");
       }
       return { status: "ready" as const, plan };
@@ -422,19 +425,19 @@ export async function generateConceptWeek(
     if (!Array.isArray(output) || output.length !== prompt.concepts.length) {
       throw Error("Missing concepts");
     }
-    const layout = Array.from({ length: 7 }, (_, day) =>
-      slots.map((meal, i) => {
-        const index = day * slots.length + i;
-        const draft = output[index];
-        if (!draft || draft.index !== index || draft.meal !== meal) {
-          throw Error("Invalid concept slot");
-        }
-        const concept = fitConcept(input, draft);
-        return { meal, ingredients: concept.ingredients, concept };
-      }));
-    planWeek({
-      ...input,
-      days: layout.map((day) =>
+    const build = (drafts: unknown[]) =>
+      Array.from({ length: 7 }, (_, day) =>
+        slots.map((meal, i) => {
+          const index = day * slots.length + i;
+          const draft = drafts[index] as Concept & { index: number };
+          if (!draft || draft.index !== index || draft.meal !== meal) {
+            throw Error("Invalid concept slot");
+          }
+          const concept = fitConcept(input, draft);
+          return { meal, ingredients: concept.ingredients, concept };
+        }));
+    const preview = (layout: ReturnType<typeof build>) =>
+      layout.map((day) =>
         day.map(({ concept }) => ({
           ...concept,
           title: concept.method,
@@ -443,8 +446,72 @@ export async function generateConceptWeek(
             () => ({ text: concept.method, heat: "off", minutes: profile.cookingMinutes / 3 }),
           ),
         }))
-      ),
-    });
+      );
+    let layout = build(output);
+    let preferred: ReturnType<typeof chooseWeek> | undefined;
+    let overBudget: OverBudgetError | undefined;
+    try {
+      preferred = chooseWeek(input, [preview(layout)]);
+    } catch (error) {
+      if (!(error instanceof OverBudgetError)) throw error;
+      overBudget = error;
+    }
+    const conflict = overBudget
+      ? { criterion: "cart_target", reason: overBudget.message }
+      : preferred?.exceptions.find((e) => e.criterion === "nutrition" && e.tier === null) ??
+        preferred?.exceptions.find((e) => e.criterion === "cart_target") ??
+        preferred?.exceptions.find((e) =>
+          e.criterion === "nutrition" || e.criterion === "discovery"
+        );
+    if (conflict && !checkpoint.previous) {
+      const cart = preferred?.cart ?? overBudget!.cart;
+      const highestCost = [...cart].sort((a, b) => b.ore - a.ore)[0];
+      const index = Math.max(
+        0,
+        layout.flat().findIndex((m, i) =>
+          conflict.criterion === "cart_target"
+            ? m.ingredients.some((item) => item.id === highestCost?.id)
+            : conflict.reason.startsWith("Day " + (Math.floor(i / slots.length) + 1) + " " + m.meal)
+        ),
+      );
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const response = await generate(
+            JSON.stringify({
+              ...prompt,
+              concepts: [prompt.concepts[index]],
+              repair: {
+                criterion: conflict.criterion,
+                reason: conflict.reason,
+                selected: layout.flat()[index]?.concept,
+                cart: cart.map(({ id, amount, packs, ore }) => ({
+                  id,
+                  amount,
+                  packs,
+                  ore,
+                })),
+              },
+            }),
+          );
+          const replacements = JSON.parse(response);
+          if (!Array.isArray(replacements) || replacements.length !== 1) continue;
+          const proposed = [...output];
+          proposed[index] = replacements[0];
+          const next = build(proposed);
+          const selected = chooseWeek(input, [preview(layout), preview(next)]);
+          if (!preferred || JSON.stringify(selected.meals) !== JSON.stringify(preferred.meals)) {
+            layout = next;
+            preferred = selected;
+            output[index] = replacements[0];
+          }
+          if (!preferred.exceptions.some((e) => e.criterion === conflict.criterion)) break;
+        } catch (error) {
+          if ((error as { status?: number }).status === 429) throw error;
+          // A failed alternative leaves the previously validated basket available.
+        }
+      }
+    }
+    if (!preferred) throw overBudget;
     if (!checkpoint.previous) await checkpoint.save?.(output);
     return await writeWeek(input, layout, generate);
   } catch (error) {

@@ -1,5 +1,6 @@
 import {
   chooseWeek,
+  discoveryLimits,
   generateWeek,
   planWeek,
   type Stock,
@@ -517,5 +518,72 @@ Deno.test("Sunday to Monday rotation requires a verified benefit for protein reu
   });
   if (plan.proteinExceptions[0]?.usableGramsSaved !== 120) {
     throw Error("missing benefit");
+  }
+});
+
+Deno.test("discovery tier boundaries use eligible counts and a strict half floor", () => {
+  for (const [count, expected] of [[21, [13, 12, 11]], [28, [18, 17, 15]]] as const) {
+    const limits = discoveryLimits(count);
+    if (limits.minimum !== Math.ceil(count / 2) || limits.tiers.join() !== expected.join()) {
+      throw Error("discovery");
+    }
+  }
+  const meals = planWeek(input).meals.flat();
+  try {
+    chooseWeek({ ...input, history: meals.slice(0, 11) }, [days]);
+  } catch (e) {
+    if (String(e).includes("discovery")) return;
+    throw e;
+  }
+  throw Error("below discovery floor");
+});
+
+Deno.test("a preferred affordable week beats a closer numeric match inside tolerance", () => {
+  const preferred = structuredClone(days).map((day) =>
+    day.map((meal) => ({
+      ...meal,
+      flavour: "lemon",
+      texture: "crisp",
+      ingredients: meal.ingredients.map((i) => ({ ...i, amount: i.amount * .975 })),
+    }))
+  );
+  const profileWithTaste = {
+    ...profile,
+    budgetSek: 300,
+    taste: { preferred_cuisines: [], flavours: ["lemon"], textures: ["crisp"] },
+  };
+  const chosen = chooseWeek({ ...input, profile: profileWithTaste }, [days, preferred]);
+  if (chosen.meals[0]![0]!.flavour !== "lemon" || chosen.evaluation.weekly.kcal.actual !== 13650) {
+    throw Error("taste");
+  }
+});
+
+Deno.test("best affordable shortfall is explained and never overrides a hard constraint", () => {
+  const under = structuredClone(days);
+  for (const item of under[0]![0]!.ingredients) item.amount *= .75;
+  const proposal = chooseWeek(input, [under]);
+  if (
+    !proposal.exceptions.some((e) =>
+      e.criterion === "nutrition" && e.reason.includes("breakfast")
+    ) ||
+    proposal.evaluation.days[0]!.meals[0]!.nutrition.kcal.fraction !== -.25
+  ) throw Error("unexplained shortfall");
+  if (
+    chooseWeek(input, [under, days]).evaluation.days[0]!.meals[0]!.nutrition.kcal.fraction !== 0
+  ) throw Error("lost valid alternative");
+  const worse = structuredClone(under);
+  for (const item of worse[0]![0]!.ingredients) item.amount *= .8;
+  if (
+    chooseWeek(input, [worse, under]).evaluation.days[0]!.meals[0]!.nutrition.kcal.fraction !== -.25
+  ) {
+    throw Error("lost closest affordable fallback");
+  }
+  for (const change of [{ budgetSek: 1 }, { exclusions: ["food0"] }, { equipment: ["oven"] }]) {
+    try {
+      chooseWeek({ ...input, profile: { ...profile, ...change } }, [under]);
+    } catch {
+      continue;
+    }
+    throw Error("overrode a hard rule");
   }
 });

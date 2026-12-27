@@ -15,7 +15,7 @@ import {
 } from "./day.ts";
 import { type Observation, pricePacks, type ShoppingContext } from "./bea.ts";
 import { resolveIngredient } from "./catalog.ts";
-import type { Profile } from "./profile.ts";
+import { planningPriorities, type Profile } from "./profile.ts";
 import { deviation, nutritionDeviations, nutritionTargets, scale } from "./nutrition.ts";
 export type Stock = {
   id: string;
@@ -197,32 +197,86 @@ export async function generateWeek(
   if (!candidates.length) return { status: "failed" as const, reason };
   return { status: "ready" as const, plan: chooseWeek(input, candidates) };
 }
-export function chooseWeek(input: Omit<WeekInput, "days">, candidates: unknown[][]) {
-  let best: ReturnType<typeof planWeek> | undefined;
-  let reason = "No candidate week";
-  for (const days of candidates.slice(0, 3)) {
-    try {
-      const plan = planWeek({ ...input, days });
-      if (
-        !best || Number(best.usesMargin) - Number(plan.usesMargin) > 0 ||
-        best.usesMargin === plan.usesMargin &&
-          (plan.discovery.repeatedSkips < best.discovery.repeatedSkips ||
-            plan.discovery.repeatedSkips === best.discovery.repeatedSkips &&
-              (plan.recentRepeats < best.recentRepeats ||
-                plan.recentRepeats === best.recentRepeats &&
-                  (Number(plan.varietyLimited) < Number(best.varietyLimited) ||
-                    plan.varietyLimited === best.varietyLimited &&
-                      plan.cartOre < best.cartOre)))
-      ) best = plan;
-      if (
-        !best.usesMargin && !best.recentRepeats && !best.varietyLimited &&
-        !best.discovery.repeatedSkips
-      ) return best;
-    } catch (error) {
-      reason = error instanceof Error ? error.message : "Invalid week";
+export function discoveryLimits(count: number) {
+  const minimum = Math.ceil(count / 2);
+  const target = Math.ceil(count * 2 / 3);
+  const tiers = [5, 10, 15].map((percent) =>
+    Math.max(minimum, target - Math.floor(count * percent / 100))
+  );
+  return { minimum, target, tiers };
+}
+
+function rankWeek(profile: Profile, planCatalog: Product[], plan: ReturnType<typeof planWeek>) {
+  const meals = plan.meals.flat();
+  for (const day of plan.meals) {
+    const groups = new Set<string>();
+    for (const meal of day) {
+      const group = mainProtein(meal, planCatalog);
+      if (group && groups.has(group)) throw Error("Repeated protein within day");
+      if (group) groups.add(group);
     }
   }
-  if (!best) throw Error(reason);
+  const levels = discoveryLimits(meals.length);
+  if (plan.discovery.new < levels.minimum) throw Error("Below discovery floor");
+  const matches = (values: string[] | undefined, value: string | undefined) =>
+    !!value && values?.some((v) => v.toLowerCase() === value.toLowerCase());
+  const distinct = (values: (string | undefined)[]) =>
+    new Set(values.filter(Boolean).map((v) => v!.toLowerCase())).size;
+  const scores = {
+    taste_fit: meals.reduce(
+      (sum, m) =>
+        sum + Number(matches(profile.taste?.preferred_cuisines ?? profile.preferences, m.cuisine)) +
+        Number(matches(profile.taste?.flavours, m.flavour)) +
+        Number(matches(profile.taste?.textures, m.texture)),
+      0,
+    ),
+    flavour_variety: distinct(meals.map((m) => m.flavour)),
+    texture_contrast: distinct(meals.map((m) => m.texture)),
+    cooking_ease: -meals.reduce((sum, m) => sum + m.minutes, 0),
+    inventory_use: plan.reservations.reduce((sum, r) => sum + r.amount, 0),
+    savings: -plan.cartOre,
+  };
+  const worstDeviation = plan.shortfall
+    ? Math.max(
+      ...plan.evaluation.days.flatMap((day) =>
+        day.meals.flatMap((meal) =>
+          Object.values(meal.nutrition).map((value) => Math.abs(value.fraction))
+        )
+      ),
+    )
+    : 0;
+  return [
+    -Number(plan.shortfall),
+    -worstDeviation,
+    -Number(plan.usesMargin),
+    -(plan.evaluation.cart.tier ?? 4),
+    -plan.discovery.repeatedSkips,
+    -(plan.evaluation.discovery.tier ?? 4),
+    -plan.recentRepeats,
+    -Number(plan.varietyLimited),
+    ...planningPriorities(profile).map((key) => scores[key]),
+    -plan.cartOre,
+  ];
+}
+
+export function chooseWeek(input: Omit<WeekInput, "days">, candidates: unknown[][]) {
+  let best: ReturnType<typeof planWeek> | undefined;
+  let ranking: number[] = [];
+  let failure = new Error("No candidate week");
+  for (const days of candidates) {
+    try {
+      const plan = assessWeek({ ...input, days }, true);
+      const score = rankWeek(input.profile, input.catalog, plan);
+      const difference = score.findIndex((value, i) => value !== ranking[i]);
+      if (difference >= 0 && (!best || score[difference]! > ranking[difference]!)) {
+        best = plan;
+        ranking = score;
+      }
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error("Invalid week");
+    }
+  }
+  if (!best) throw failure;
   return best;
 }
 function datePlus(date: string, days: number) {
@@ -255,8 +309,11 @@ function rotation(
   };
 }
 export function planWeek(input: WeekInput) {
+  return assessWeek(input, false);
+}
+function assessWeek(input: WeekInput, allowShortfall: boolean) {
   if (input.days.length !== 7) throw Error("Invalid week or spending");
-  const plan = planPrefix(input);
+  const plan = planPrefix(input, allowShortfall);
   const proteinExceptions = plan.reuse.map(({ date, meal, group, index }) => {
     const options = input.proteinAlternatives?.filter((a) => a.date === date && a.meal === meal) ??
       [];
@@ -310,7 +367,87 @@ export function planWeek(input: WeekInput) {
     true,
   );
   const { reports: _, available: __, reuse: ___, ...result } = plan;
-  return { ...result, proteinExceptions, evaluation: { days, weekly, cart } };
+  const exceptions: { criterion: string; tier: number | null; reason: string }[] = [];
+  const nutrition = [
+    ...days.flatMap((day, index) => [
+      ...day.meals.map((m) => ({
+        scope: "Day " + (index + 1) + " " + m.meal,
+        values: m.nutrition,
+      })),
+      { scope: "Day " + (index + 1), values: day.daily },
+    ]),
+    { scope: "Week", values: weekly },
+  ];
+  for (const { scope, values } of nutrition) {
+    for (const [key, value] of Object.entries(values)) {
+      if (value.tier !== 1) {
+        exceptions.push({
+          criterion: "nutrition",
+          tier: value.tier,
+          reason: scope + " " + key + " " + (value.fraction * 100).toFixed(1) + "% from target",
+        });
+      }
+    }
+  }
+  const shortfall = exceptions.some((x) => x.tier === null);
+  const count = plan.meals.flat().length;
+  const limits = discoveryLimits(count);
+  const discoveryTier = limits.tiers.findIndex((n) => plan.discovery.new >= n) + 1;
+  if (plan.discovery.new < limits.target) {
+    exceptions.push({
+      criterion: "discovery",
+      tier: discoveryTier || null,
+      reason: plan.discovery.new + " new dishes out of " + count + " with a target of " +
+        limits.target,
+    });
+  }
+  const families = new Set(plan.meals.flat().map((m) => m.cuisine.trim().toLowerCase())).size;
+  if (families < 4) {
+    exceptions.push({
+      criterion: "cuisine_families",
+      tier: families === 3 ? 2 : families === 2 ? 3 : null,
+      reason: families + " cuisine families instead of four",
+    });
+  }
+  for (const [index, day] of days.entries()) {
+    for (const meal of day.meals) {
+      if (meal.time.fraction > 0) {
+        exceptions.push({
+          criterion: "prep_time",
+          tier: meal.time.tier,
+          reason: "Day " + (index + 1) + " " + meal.meal + " takes " + meal.time.actual +
+            " minutes",
+        });
+      }
+    }
+  }
+  if (cart.fraction > 0) {
+    exceptions.push({
+      criterion: "cart_target",
+      tier: cart.tier,
+      reason: "Using " + (cart.actual - cart.target) / 100 + " SEK of the reserve",
+    });
+  }
+  for (const reuse of proteinExceptions) {
+    exceptions.push({
+      criterion: "protein_rotation",
+      tier: 1,
+      reason: reuse.reason + " and saves " + reuse.usableGramsSaved + " g",
+    });
+  }
+  return {
+    ...result,
+    proteinExceptions,
+    shortfall,
+    exceptions,
+    evaluation: {
+      days,
+      weekly,
+      cart,
+      discovery: { ...limits, actual: plan.discovery.new, tier: discoveryTier || null },
+      cuisineFamilies: families,
+    },
+  };
 }
 function planPrefix({
   profile,
@@ -326,12 +463,12 @@ function planPrefix({
   proteinAlternatives = [],
   completed = [],
   start: weekStart,
-}: WeekInput) {
+}: WeekInput, allowShortfall = false) {
   if (days.length > 7 || !Number.isSafeInteger(spentOre) || spentOre < 0) {
     throw Error("Invalid week or spending");
   }
   const start = weekStart ?? weekForPurchase(context.shoppingDate);
-  const checked = days.map((day) => checkedDay(day, profile, catalog));
+  const checked = days.map((day) => checkedDay(day, profile, catalog, allowShortfall));
   const meals = checked.map((day) => day.recipes);
   const reuse: { date: string; meal: string; group: string; index: number }[] = [];
   for (const [index, day] of meals.entries()) {
@@ -411,7 +548,44 @@ function planPrefix({
       }
     }
   }
-  const cart = [...needs].map(([id, amount]) => {
+  const cart = priceBasket(needs, catalog, context, profile);
+  const cartOre = cart.reduce((sum, c) => sum + c.ore, 0);
+  const budgetOre = Math.round(profile.budgetSek * 100);
+  if (cartOre + spentOre > budgetOre) {
+    throw new OverBudgetError(cart);
+  }
+  return {
+    start,
+    discovery,
+    reuse,
+    recentRepeats: meals.flat().filter((m) => recent.has(dishIdentity(m))).length,
+    varietyLimited: new Set(meals.flat().map((m) => m.cuisine.trim().toLowerCase())).size < 4,
+    meals,
+    reports: checked.map(({ daily, meals }) => ({ daily, meals })),
+    reservations,
+    available: lots,
+    pantry: [...assumed],
+    cart,
+    cartOre,
+    spentOre,
+    remainingOre: budgetOre - cartOre - spentOre,
+    usesMargin: cartOre + spentOre > budgetOre * .8,
+  };
+}
+
+export class OverBudgetError extends Error {
+  constructor(readonly cart: ReturnType<typeof priceBasket>) {
+    super("Over budget. Change ingredients or increase the ceiling.");
+  }
+}
+
+export function priceBasket(
+  needs: Map<string, number>,
+  catalog: Product[],
+  context: ShoppingContext,
+  profile: Profile,
+) {
+  return [...needs].map(([id, amount]) => {
     const product = catalog.find((p) => p.id === id)!;
     const pack = product.pack;
     if (!pack || pack.unit !== product.unit || pack.packSize <= 0) {
@@ -434,26 +608,4 @@ function planPrefix({
     const { status: _, missing: __, ...price } = result;
     return { id, amount, ...price };
   });
-  const cartOre = cart.reduce((sum, c) => sum + c.ore, 0);
-  const budgetOre = Math.round(profile.budgetSek * 100);
-  if (cartOre + spentOre > budgetOre) {
-    throw Error("Over budget. Change ingredients or increase the ceiling.");
-  }
-  return {
-    start,
-    discovery,
-    reuse,
-    recentRepeats: meals.flat().filter((m) => recent.has(dishIdentity(m))).length,
-    varietyLimited: new Set(meals.flat().map((m) => m.cuisine.trim().toLowerCase())).size < 4,
-    meals,
-    reports: checked.map(({ daily, meals }) => ({ daily, meals })),
-    reservations,
-    available: lots,
-    pantry: [...assumed],
-    cart,
-    cartOre,
-    spentOre,
-    remainingOre: budgetOre - cartOre - spentOre,
-    usesMargin: cartOre + spentOre > budgetOre * .8,
-  };
 }
