@@ -5,6 +5,7 @@ import { purchaseReview } from "../_shared/receipt.ts";
 import { extractReceipt } from "../_shared/gemini.ts";
 import { runSchedule } from "../_shared/schedule.ts";
 import { proposeSunday } from "../_shared/week-store.ts";
+import type { State } from "../_shared/checklist.ts";
 async function download(id: string) {
   const base = "https://api.telegram.org/";
   const signal = AbortSignal.timeout(10000);
@@ -74,14 +75,16 @@ Deno.serve(async (request) => {
       rpc,
       send,
       (state, action) => replaceMeal(chat, state, action),
-      (upload, date, state) =>
-        purchaseReview(upload, date, state, download, (bytes, mime) =>
+      async (upload, date, state) => {
+        const catalog = state?.catalog ??
+          await rpc("latest_catalog", { p_chat: chat }) as State["catalog"] | null;
+        return purchaseReview(upload, date, state, download, (bytes, mime) =>
           extractReceipt(
             Deno.env.get("GEMINI_API_KEY") ?? "",
             Deno.env.get("GEMINI_MODEL") ?? "",
             bytes,
             mime,
-            state?.catalog.map(({ id, name, unit }) => ({ id, name, unit })),
+            catalog?.map(({ id, name, unit }) => ({ id, name, unit })),
             state?.plan.cart.map((c) => c.id) ?? [],
           ), (d) =>
           rpc("stage_receipt", {
@@ -90,7 +93,8 @@ Deno.serve(async (request) => {
             p_date: d.date,
             p_lots: d.lots,
             p_ore: d.foodOre,
-          })),
+          }), catalog ?? undefined);
+      },
       async (id) => {
         const result = await fetch(
           "https://api.telegram.org/bot" + token + "/answerCallbackQuery",

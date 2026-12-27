@@ -1,10 +1,37 @@
-import type { MealGenerator } from "../supabase/functions/_shared/day.ts";
-import { generateWeek } from "../supabase/functions/_shared/week.ts";
+import type { MealGenerator, Progress } from "../supabase/functions/_shared/day.ts";
+import { buildLayout, writeWeek } from "../supabase/functions/_shared/layout.ts";
 import { dayCases, refusalCases, weeklyProfiles } from "../evals/cases.ts";
 import { type Score, scoreDayCase, scoreWeeklyCase } from "../evals/score.ts";
 import { boundReached, liveDay } from "./eval-helpers.ts";
 
-export async function runLiveEval(env: Record<string, string | undefined>, model?: MealGenerator) {
+export type Batch = {
+  days: Score[];
+  weeks: Score[];
+  recipes: Record<string, unknown>;
+  pending?: Record<string, Progress>;
+  calls: number;
+};
+export async function runLiveEval(
+  env: Record<string, string | undefined>,
+  model?: MealGenerator,
+  previous?: Batch,
+) {
+  const days = previous?.days ?? dayCases.filter((c) => c.expect === "refuse").map(scoreDayCase);
+  const weeks = previous?.weeks ?? refusalCases.map(scoreWeeklyCase);
+  const recipes = previous?.recipes ?? {};
+  let calls = previous?.calls ?? 0;
+  let pending: Record<string, Progress> = previous?.pending ?? {};
+  const finish = (deferred = false) => ({
+    days,
+    weeks,
+    recipes,
+    calls,
+    pending: deferred ? pending : undefined,
+  });
+  const save = (key: string) => (progress: Progress) => {
+    pending[key] = progress;
+    return Promise.resolve();
+  };
   const generate = boundedGenerator(
     env,
     model ??
@@ -12,43 +39,44 @@ export async function runLiveEval(env: Record<string, string | undefined>, model
         env.GEMINI_API_KEY ?? "",
         env.GEMINI_MODEL ?? "",
       ),
+    () => calls++,
   );
-  const days: Score[] = [];
-  const recipes: Record<string, unknown> = {};
   for (const entry of dayCases.filter((c) => c.expect === "success")) {
+    if (days.some((r) => r.id === entry.id)) continue;
     const started = Date.now();
-    const result = await liveDay(entry.profile, entry.catalog, generate);
+    const result = await liveDay(
+      entry.profile,
+      entry.catalog,
+      generate,
+      undefined,
+      pending[entry.id],
+      save(entry.id),
+    );
+    if (result.status === "deferred") return finish(true);
+    pending = {};
     if (result.status === "ready") recipes[entry.id] = result.meals;
     days.push({
       id: entry.id,
       kind: result.status === "ready" ? "success" : "refuse",
       outcome: result.status === "ready" ? "pass" : "fail",
       published: result.status === "ready",
-      reason: result.status === "failed"
-        ? result.reason
-        : result.status === "deferred"
-        ? "Quota deferred"
-        : undefined,
-      deferred: result.status === "deferred",
+      reason: result.status === "failed" ? result.reason : undefined,
+
       ms: Date.now() - started,
     });
   }
-  days.push(...dayCases.filter((c) => c.expect === "refuse").map(scoreDayCase));
-  const weeks: Score[] = refusalCases.map(scoreWeeklyCase);
+
   for (const entry of weeklyProfiles) {
     for (const run of [1, 2]) {
+      const id = entry.id + ":" + run;
+      if (weeks.some((r) => r.id === id)) continue;
       const started = Date.now();
-      const result = await generateWeek(
-        entry,
-        async (_index, _history, _attempt, limits) => {
-          const day = await liveDay(entry.profile, entry.catalog, generate, limits);
-          return day.status === "ready"
-            ? { status: "ready" as const, meals: day.meals }
-            : day.status === "deferred"
-            ? { status: "deferred" as const }
-            : { status: "failed" as const, reason: day.reason };
-        },
-      );
+      const layout = buildLayout(entry);
+      const result = layout
+        ? await writeWeek(entry, layout, generate)
+        : { status: "failed" as const, reason: "No feasible selection" };
+      if (result.status === "deferred") return finish(true);
+      pending = {};
       if (result.status === "ready") {
         recipes[entry.id + ":" + run] = result.plan.meals;
         weeks.push({
@@ -62,22 +90,27 @@ export async function runLiveEval(env: Record<string, string | undefined>, model
           kind: "refuse",
           outcome: "fail",
           published: false,
-          reason: result.status === "failed" ? result.reason : "Quota deferred",
-          deferred: result.status === "deferred",
+          reason: result.reason,
+
           ms: Date.now() - started,
         });
       }
     }
   }
-  return { days, weeks, recipes };
+  return finish();
 }
-export function boundedGenerator(env: Record<string, string | undefined>, generate: MealGenerator) {
+export function boundedGenerator(
+  env: Record<string, string | undefined>,
+  generate: MealGenerator,
+  onCall = () => {},
+) {
   const max = Number(env.EVAL_MAX_MODEL_CALLS ?? "40");
   let used = 0;
   return (prompt: string) => {
     const bound = boundReached(used, max);
     if (bound) return Promise.reject(bound);
     used++;
+    onCall();
     return generate(prompt);
   };
 }

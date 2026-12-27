@@ -203,14 +203,16 @@ export type ShoppingContext = {
 export async function refreshBea(
   save: (items: Observation[]) => Promise<void>,
   fetchPage: typeof fetch = fetch,
-  now?: string,
+  now?: string | (() => string),
 ) {
   const response = await fetchPage(beaUrl, {
     redirect: "error",
     signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) throw Error("BEA source unavailable");
-  const items = parseBea(await response.text(), now ?? new Date().toISOString());
+  const html = await response.text();
+  const observedAt = typeof now === "function" ? now() : now ?? new Date().toISOString();
+  const items = parseBea(html, observedAt);
   await save(items);
   return items;
 }
@@ -242,6 +244,17 @@ export function estimateFromHistory(
     regularOre: Math.ceil(Math.max(...basis.map((b) => b.regularOre)) * 1.1),
     conditions: ["Historical regular price + 10%"],
   };
+}
+export function currentPack(staple: Observation, offers: Observation[], ctx: ShoppingContext) {
+  const matched = offers.filter((o) =>
+    o.ean.length === 1 && staple.ean.length === 1 && o.ean[0] === staple.ean[0] &&
+    o.unit === staple.unit && o.packSize === staple.packSize && o.channels.includes(ctx.channel) &&
+    o.validTo >= ctx.shoppingDate && (!o.member || ctx.member) && (!o.selfScan || ctx.selfScan) &&
+    pricePacks(o, o.bundle, ctx)?.bundles === 1
+  );
+  if (matched.length === 1) return matched[0]!;
+  if (pricePacks(staple, 1, ctx)) return staple;
+  return estimateFromHistory([staple], ctx.now, ctx.channel);
 }
 export function pricePacks(item: Observation, count: number, ctx: ShoppingContext) {
   const age = Date.parse(ctx.now) - Date.parse(item.observedAt);

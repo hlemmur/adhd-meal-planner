@@ -1,9 +1,35 @@
+import { buildLayout, writeWeek } from "./layout.ts";
 import { planDay } from "./day-store.ts";
 import type { MealGenerator } from "./day.ts";
 import { generateWeek, weekForPurchase, type WeekInput } from "./week.ts";
 import type { Profile } from "./profile.ts";
 import { rpc } from "./rpc.ts";
 import type { State } from "./checklist.ts";
+import { currentPack, refreshBea, type ShoppingContext } from "./bea.ts";
+import { validateProfile } from "./profile.ts";
+export async function freshCatalog(
+  chat: number,
+  context: ShoppingContext,
+  { database = rpc, fetchPage = fetch, clock = () => new Date().toISOString() } = {},
+) {
+  const products = await database("latest_catalog", { p_chat: chat }) as
+    | WeekInput["catalog"]
+    | null;
+  if (!products?.length) return { catalog: [], context };
+  const offers = await refreshBea(
+    async (items) => {
+      await database("save_bea", { p_items: items });
+    },
+    fetchPage,
+    clock,
+  );
+  const pricedAt = { ...context, now: clock() };
+  const catalog = products.map((item) => ({
+    ...item,
+    pack: item.pack ? currentPack(item.pack, offers, pricedAt) ?? undefined : undefined,
+  }));
+  return { catalog, context: pricedAt };
+}
 
 export async function planFromInventory(
   chat: number,
@@ -14,12 +40,16 @@ export async function planFromInventory(
   const key = { p_chat: chat, p_start: weekForPurchase(input.context.shoppingDate) };
   const snapshot = await rpc("week_stock", key);
   const history = await rpc("meal_history", key);
-  const result = await planStoredWeek(chat, run + ":" + snapshot.revision, {
+  const planning = {
     ...input,
     ...history,
     stock: snapshot.stock,
     spentOre: snapshot.spentOre,
-  }, generate);
+  };
+  const layout = buildLayout(planning);
+  const result = layout
+    ? await writeWeek(planning, layout, generate)
+    : await planStoredWeek(chat, run + ":" + snapshot.revision, planning, generate);
   if ((await rpc("week_stock", key)).revision !== snapshot.revision) {
     throw Error("Inventory changed. Replan with the latest stock.");
   }
@@ -39,18 +69,21 @@ export async function proposeSunday(
 ): Promise<State | "deferred" | string> {
   const { geminiGenerator } = await import("./gemini.ts");
   const profile = await rpc("pilot_profile", { p_chat: chat }) as Profile;
-  const catalog = await rpc("latest_catalog", { p_chat: chat }) as WeekInput["catalog"] | null;
-  if (!catalog?.length) return "Add ingredient prices before Sunday planning.";
+  if (validateProfile(profile).length) return "Check the pilot profile before planning.";
+  const context: ShoppingContext = {
+    now: new Date().toISOString(),
+    shoppingDate: date,
+    channel: "store",
+    member: false,
+    selfScan: false,
+  };
+  const snapshot = await freshCatalog(chat, context);
+  const { catalog } = snapshot;
+  if (!catalog.some((i) => i.pack)) return "Update ingredient prices before Sunday planning.";
   const result = await planFromInventory(chat, "sunday:" + date, {
     profile,
     catalog,
-    context: {
-      now: new Date().toISOString(),
-      shoppingDate: date,
-      channel: "store",
-      member: false,
-      selfScan: false,
-    },
+    context: snapshot.context,
   }, geminiGenerator(Deno.env.get("GEMINI_API_KEY") ?? "", Deno.env.get("GEMINI_MODEL") ?? ""));
   if (result.status === "deferred") return "deferred";
   if (result.status !== "ready" || !("version" in result) || !result.plan) {

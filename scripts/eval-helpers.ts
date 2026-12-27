@@ -3,6 +3,7 @@ import {
   generateDay,
   type Ingredient,
   type MealGenerator,
+  type Progress,
 } from "../supabase/functions/_shared/day.ts";
 import type { Profile } from "../supabase/functions/_shared/profile.ts";
 
@@ -14,14 +15,16 @@ export async function liveDay(
   catalog: Ingredient[],
   generate: MealGenerator,
   limits?: DayConstraints,
+  previous?: Progress,
+  save: (state: Progress) => Promise<void> = () => Promise.resolve(),
 ) {
   try {
     return await generateDay(
       profile,
       catalog,
       generate,
-      () => Promise.resolve(),
-      undefined,
+      save,
+      previous,
       limits,
     );
   } catch (error) {

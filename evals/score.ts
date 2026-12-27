@@ -119,7 +119,7 @@ export function runEval(options: {
   );
 }
 export function summarize(
-  rows: { days: Score[]; weeks: Score[] },
+  rows: { days: Score[]; weeks: Score[]; recipes?: Record<string, unknown> },
   ratings: Parameters<typeof scoreHumanReview>[0] | undefined,
   live: boolean,
   model: string | undefined,
@@ -129,6 +129,16 @@ export function summarize(
   const { days, weeks } = rows;
   const receipts = receiptCases.map(scoreReceiptCase);
   const human = scoreHumanReview(ratings ?? []);
+  if (live) {
+    const recipes = rows.recipes ?? {};
+    const published = [...days, ...weeks].filter((r) => r.published);
+    const count = published.reduce((total, row) => {
+      const meals = recipes[row.id];
+      return total + (Array.isArray(meals) ? meals.flat().length : 0);
+    }, 0);
+    human.pass &&= published.every((r) => Array.isArray(recipes[r.id])) &&
+      count === ratings?.length;
+  }
   const feasibleIds = weeklyProfiles.flatMap((c) => live ? [c.id + ":1", c.id + ":2"] : [c.id]);
   const feasible = weeks.filter((r) => feasibleIds.includes(r.id));
   const feasibleRate = feasible.filter((r) => r.published && r.outcome === "pass").length /
