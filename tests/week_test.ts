@@ -291,3 +291,38 @@ Deno.test("reserve each lot once and charge full packs against the upcoming week
     !plan.usesMargin
   ) throw Error("cart");
 });
+
+Deno.test("weekly totals use original targets and cart includes spending once", () => {
+  const week = structuredClone(input);
+  week.profile.budgetSek = 500;
+  for (const recipe of week.days[0]!) {
+    for (const item of recipe.ingredients) item.amount *= 1.12;
+  }
+  const first = planWeek(week);
+  const target = 40000;
+  for (
+    const [total, tier] of [
+      [42000, 1],
+      [42001, 2],
+      [44000, 2],
+      [44001, 3],
+      [46000, 3],
+      [46001, null],
+      [50000, null],
+    ] as const
+  ) {
+    const report = planWeek({ ...week, spentOre: total - first.cartOre }).evaluation;
+    if (
+      report.cart.tier !== tier || report.cart.target !== target ||
+      report.cart.actual !== total
+    ) throw Error("cart " + total);
+    if (
+      report.days[0]!.daily.kcal.tier !== 3 || report.weekly.kcal.tier !== 1 ||
+      report.weekly.kcal.actual !== 14240
+    ) throw Error("week");
+    if (
+      report.weekly.protein.target !== 700 ||
+      report.weekly.fat.target !== 420 || report.weekly.carbs.target !== 1750
+    ) throw Error("targets");
+  }
+});

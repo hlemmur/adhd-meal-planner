@@ -1,5 +1,20 @@
-export type Macros = { kcal: number; protein: number; fat: number; carbs: number };
+export type Macros = {
+  kcal: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+};
+const defaults = [
+  "taste_fit",
+  "flavour_variety",
+  "texture_contrast",
+  "cooking_ease",
+  "inventory_use",
+  "savings",
+] as const;
+type Priority = typeof defaults[number];
 export type Profile = {
+  priorities?: Priority[];
   store: string;
   exclusions: string[];
   preferences: string[];
@@ -16,14 +31,31 @@ export type Profile = {
     sex: "female" | "male";
     activityFactor: number;
   };
-  allocations?: { breakfast: number; lunch: number; dinner: number; snacks: number };
+  allocations?: {
+    breakfast: number;
+    lunch: number;
+    dinner: number;
+    snacks: number;
+  };
 };
+export function planningPriorities(profile: Pick<Profile, "priorities">) {
+  return profile.priorities ?? [...defaults];
+}
 function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 export function validateProfile(value: unknown): string[] {
   const p = (value ?? {}) as Partial<Profile>;
   const errors: string[] = [];
+  const priorities = p.priorities;
+  if (
+    priorities !== undefined &&
+    (!Array.isArray(priorities) || !priorities.length ||
+      new Set(priorities).size !== priorities.length ||
+      !priorities.every((key) => defaults.includes(key)))
+  ) {
+    errors.push("priorities");
+  }
   if (p.store !== "BEA") errors.push("store");
   for (const key of ["exclusions", "preferences", "equipment"] as const) {
     const list = p[key];

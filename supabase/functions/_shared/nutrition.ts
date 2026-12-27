@@ -1,4 +1,33 @@
 import type { Macros, Profile } from "./profile.ts";
+export function deviation(actual: number, target: number, overrunOnly = false) {
+  const difference = actual - target;
+  const fraction = (overrunOnly ? Math.max(0, difference) : difference) /
+    target;
+  const magnitude = Math.abs(fraction);
+  // Allow only floating point noise at an inclusive boundary.
+  const noise = 8 * Number.EPSILON;
+  const tier = magnitude <= .05 + noise
+    ? 1
+    : magnitude <= .10 + noise
+    ? 2
+    : magnitude <= .15 + noise
+    ? 3
+    : null;
+  const reason = tier === null
+    ? "Outside 15% tolerance"
+    : fraction === 0
+    ? "Target met"
+    : (fraction < 0 ? "Below" : "Above") + " target within " + tier * 5 + "%";
+  return { actual, target, fraction, tier, reason };
+}
+export function nutritionDeviations(actual: Macros, target: Macros) {
+  return {
+    kcal: deviation(actual.kcal, target.kcal),
+    protein: deviation(actual.protein, target.protein),
+    fat: deviation(actual.fat, target.fat),
+    carbs: deviation(actual.carbs, target.carbs),
+  };
+}
 export type Basis = "raw" | "cooked";
 export type NutritionRecord = {
   id: string;

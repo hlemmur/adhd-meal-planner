@@ -1,5 +1,6 @@
 import {
   allowed,
+  checkedDay,
   checkVariety,
   type DayConstraints,
   type Ingredient,
@@ -11,6 +12,7 @@ import {
 } from "./day.ts";
 import { type Observation, pricePacks, type ShoppingContext } from "./bea.ts";
 import type { Profile } from "./profile.ts";
+import { deviation, nutritionDeviations, nutritionTargets, scale } from "./nutrition.ts";
 export type Stock = {
   id: string;
   ingredient: string;
@@ -208,7 +210,25 @@ function rotation(days: Meal[][], catalog: Product[]): DayConstraints {
 }
 export function planWeek(input: WeekInput) {
   if (input.days.length !== 7) throw Error("Invalid week or spending");
-  return planPrefix(input);
+  const plan = planPrefix(input);
+  const days = plan.reports;
+  const totals = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+  for (const { daily } of days) {
+    for (const key of ["kcal", "protein", "fat", "carbs"] as const) {
+      totals[key] += daily[key].actual;
+    }
+  }
+  const weekly = nutritionDeviations(
+    totals,
+    scale(nutritionTargets(input.profile).daily, days.length),
+  );
+  const cart = deviation(
+    plan.cartOre + plan.spentOre,
+    Math.round(input.profile.budgetSek * 100) * .8,
+    true,
+  );
+  const { reports: _, ...result } = plan;
+  return { ...result, evaluation: { days, weekly, cart } };
 }
 function planPrefix({
   profile,
@@ -225,7 +245,8 @@ function planPrefix({
     throw Error("Invalid week or spending");
   }
   const start = weekStart ?? weekForPurchase(context.shoppingDate);
-  const meals = days.map((day) => validateDay(day, profile, catalog));
+  const checked = days.map((day) => checkedDay(day, profile, catalog));
+  const meals = checked.map((day) => day.recipes);
   for (const [index, day] of meals.entries()) {
     checkVariety(day, catalog, rotation(meals.slice(0, index), catalog));
   }
@@ -282,6 +303,7 @@ function planPrefix({
     recentRepeats: meals.flat().filter((m) => recent.has(signature(m))).length,
     varietyLimited: new Set(meals.flat().map((m) => m.cuisine.trim().toLowerCase())).size < 4,
     meals,
+    reports: checked.map(({ daily, meals }) => ({ daily, meals })),
     reservations,
     cart,
     cartOre,

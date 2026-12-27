@@ -1,4 +1,9 @@
-import { generateDay, validateDay } from "../supabase/functions/_shared/day.ts";
+import {
+  evaluateDay,
+  generateDay,
+  type Ingredient,
+  validateDay,
+} from "../supabase/functions/_shared/day.ts";
 import { plannerThinkingLevel } from "../supabase/functions/_shared/gemini-config.ts";
 import type { Profile } from "../supabase/functions/_shared/profile.ts";
 const profile: Profile = {
@@ -57,12 +62,10 @@ Deno.test("a resumed repair uses the remaining attempt and persists a validated 
     ...m,
     ingredients: m.ingredients.map((i) => ({ ...i, amount: i.amount! * 1.12 })),
   }));
-  try {
-    validateDay(over, profile, catalog);
-  } catch (e) {
-    if (String(e).includes("daily")) return;
+  validateDay(over, profile, catalog);
+  if (evaluateDay(over, profile, catalog).daily.kcal.tier !== 3) {
+    throw Error("daily tier");
   }
-  throw Error("daily deviation accepted");
 });
 Deno.test("validate known quantities and independently reject diet, time and target violations", () => {
   if (validateDay(day, profile, catalog)[0]?.nutrition.kcal !== 500) {
@@ -314,4 +317,82 @@ Deno.test("a failed day saves the invalid recipe for replay", async () => {
   if (!saved.some((state) => Array.isArray(state.recipe))) {
     throw Error("invalid recipe not saved");
   }
+});
+
+Deno.test("elapsed time uses independent tiers and keeps hard restrictions", () => {
+  for (
+    const [minutes, tier] of [[21, 1], [21.001, 2], [22, 2], [22.001, 3], [
+      23,
+      3,
+    ], [23.001, null]] as const
+  ) {
+    const recipes = structuredClone(day);
+    recipes[0]!.steps[1]!.minutes = minutes - 4;
+    const time = evaluateDay(recipes, profile, catalog).meals[0]!.time;
+    if (
+      time.tier !== tier || time.fraction !== (minutes - 20) / 20 ||
+      !time.reason
+    ) throw Error("time " + minutes);
+    for (
+      const change of [{ equipment: ["oven"] }, { title: "Peanut grain" }, {
+        ingredients: [{ id: "grain", amount: 250 }],
+      }]
+    ) {
+      const bad = [{ ...recipes[0], ...change }, ...recipes.slice(1)];
+      const foods = change.ingredients ? [{ ...catalog[0]!, tags: ["peanut"] }] : catalog;
+      if (accepts(bad, foods)) throw Error("hard restriction bypassed");
+    }
+    if (accepts(recipes, catalog) !== (tier !== null)) {
+      throw Error("time limit");
+    }
+  }
+});
+function accepts(recipes: unknown, foods: Ingredient[]) {
+  try {
+    validateDay(recipes, profile, foods);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+Deno.test("meal and daily nutrition retain signed deviations for each nutrient", () => {
+  for (
+    const [factor, tier] of [[1.05, 1], [1.05001, 2], [.90, 2], [.89999, 3], [
+      1.15,
+      3,
+    ], [1.15001, null]] as const
+  ) {
+    const recipes = structuredClone(day);
+    for (const recipe of recipes) {
+      const food = recipe.ingredients[0]!;
+      food.amount = food.amount! * factor;
+    }
+    const result = evaluateDay(recipes, profile, catalog);
+    if (
+      result.meals.length !== 3 || accepts(recipes, catalog) !== (tier !== null)
+    ) throw Error("daily boundary");
+    for (
+      const item of [
+        result.daily,
+        ...result.meals.map((m) => m.nutrition),
+      ]
+    ) {
+      for (const key of ["protein", "kcal", "fat", "carbs"] as const) {
+        if (
+          item[key].tier !== tier ||
+          Math.abs(item[key].fraction - (factor - 1)) > 1e-12
+        ) throw Error(key);
+      }
+    }
+  }
+  const foods = [{
+    ...catalog[0]!,
+    per100: { kcal: 200, protein: 9, carbs: 26.5, fat: 6.9 },
+  }];
+  const { daily } = evaluateDay(day, profile, foods);
+  if (
+    daily.protein.tier !== 2 || daily.carbs.tier !== 2 ||
+    daily.fat.tier !== 3 || daily.kcal.tier !== 1
+  ) throw Error("independent tiers");
 });
