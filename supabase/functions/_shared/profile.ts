@@ -15,6 +15,7 @@ const defaults = [
 type Priority = typeof defaults[number];
 export type Profile = {
   priorities?: Priority[];
+  pantry?: { assumed: string[]; missing: string[] };
   store: string;
   exclusions: string[];
   preferences: string[];
@@ -57,6 +58,13 @@ export function validateProfile(value: unknown): string[] {
     errors.push("priorities");
   }
   if (p.store !== "BEA") errors.push("store");
+  if (
+    p.pantry !== undefined &&
+    ![p.pantry?.assumed, p.pantry?.missing].every((list) =>
+      Array.isArray(list) &&
+      list.every((id) => typeof id === "string" && id.trim())
+    )
+  ) errors.push("pantry");
   for (const key of ["exclusions", "preferences", "equipment"] as const) {
     const list = p[key];
     if (

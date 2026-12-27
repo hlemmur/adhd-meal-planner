@@ -76,6 +76,7 @@ export async function replaceMeal(chat: number, state: State, action: string) {
       catalog,
       context: pricing.context,
       stock: snapshot.stock,
+      sunday: snapshot.sunday,
       spentOre: snapshot.spentOre,
     });
   } catch {

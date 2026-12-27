@@ -7,6 +7,7 @@ import {
   mainIngredient,
   mainProtein,
   type Meal,
+  type Recipe,
   signature,
   validateDay,
 } from "./day.ts";
@@ -27,13 +28,39 @@ export type Stock = {
   priority: number;
   unsafe?: boolean;
   leftover?: boolean;
+  basis?: "raw" | "cooked";
+  reserved?: number;
 };
-export type Product = Ingredient & { pack?: Observation; proteinGroup?: string };
+export type Product = Ingredient & {
+  pack?: Observation;
+  proteinGroup?: string;
+};
+export function assumedPantry(profile: Profile, stock: Stock[]) {
+  const assumed = new Set(
+    profile.pantry?.assumed ?? ["salt", "pepper", "oil", "cumin"],
+  );
+  for (const id of profile.pantry?.missing ?? []) assumed.delete(id);
+  for (const lot of stock) assumed.delete(lot.ingredient);
+  return assumed;
+}
+export function usableAmount(lot: Stock, product: Product, date: string) {
+  const basis = lot.basis ?? (lot.leftover ? "cooked" : "raw");
+  if (
+    lot.ingredient !== product.id || lot.unit !== product.unit ||
+    basis !== product.basis ||
+    lot.confidence !== "confirmed" || lot.unsafe ||
+    !Number.isFinite(lot.amount) ||
+    lot.leftover && !lot.expires || lot.expires && lot.expires < date ||
+    !Number.isFinite(lot.reserved ?? 0) || (lot.reserved ?? 0) < 0
+  ) return 0;
+  return Math.max(0, lot.amount - (lot.reserved ?? 0));
+}
 export type WeekInput = {
   profile: Profile;
   days: unknown[];
   catalog: Product[];
   stock: Stock[];
+  sunday?: Pick<Recipe, "ingredients">[];
   context: ShoppingContext;
   spentOre: number;
   history?: Meal[];
@@ -78,17 +105,14 @@ export async function generateWeek(
         ) => ({ title, ingredients, cuisine })),
         remainingDays: 7 - days.length,
         feedback: input.feedback,
-        prioritise: input.stock.filter((s) =>
-          s.confidence === "confirmed" && !s.unsafe && s.amount > 0 &&
-          (!s.leftover || s.expires) &&
-          (!s.expires || s.expires >= datePlus(prefix.start, days.length)) &&
+        prioritise: prefix.available.filter((s) =>
           input.catalog.some((i) =>
-            i.id === s.ingredient && i.unit === s.unit && allowed(input.profile, i)
+            usableAmount(s, i, datePlus(prefix.start, days.length)) &&
+            allowed(input.profile, i)
           )
         ).map((s) => ({
           id: s.ingredient,
-          amount: s.amount -
-            prefix.reservations.filter((r) => r.lot === s.id).reduce((n, r) => n + r.amount, 0),
+          amount: s.amount - (s.reserved ?? 0),
           expires: s.expires,
           opened: s.opened,
         })).filter((s) => s.amount > 0),
@@ -228,7 +252,7 @@ export function planWeek(input: WeekInput) {
     Math.round(input.profile.budgetSek * 100) * .8,
     true,
   );
-  const { reports: _, ...result } = plan;
+  const { reports: _, available: __, ...result } = plan;
   return { ...result, evaluation: { days, weekly, cart } };
 }
 function planPrefix({
@@ -236,6 +260,7 @@ function planPrefix({
   days,
   catalog,
   stock,
+  sunday = [],
   context,
   spentOre,
   history = [],
@@ -252,33 +277,52 @@ function planPrefix({
     checkVariety(day, catalog, rotation(meals.slice(0, index), catalog));
   }
   const recent = new Set(history.map(signature));
-  if (new Set(stock.map((s) => s.id)).size !== stock.length) throw Error("Duplicate stock lot");
-  const lots = stock.filter((s) =>
-    s.confidence === "confirmed" && !s.unsafe && s.amount > 0 && (!s.leftover || s.expires)
-  )
-    .map((s) => ({ ...s })).sort((a, b) =>
-      (a.expires ?? "9999").localeCompare(b.expires ?? "9999") || b.priority - a.priority
-    );
-  const reservations: { lot: string; date: string; meal: string; amount: number }[] = [];
+  if (new Set(stock.map((s) => s.id)).size !== stock.length) {
+    throw Error("Duplicate stock lot");
+  }
+  const lots = stock.map((s) => ({ ...s })).sort((a, b) =>
+    (a.expires ?? "9999").localeCompare(b.expires ?? "9999") ||
+    Number(b.opened) - Number(a.opened) || b.priority - a.priority ||
+    a.id.localeCompare(b.id)
+  );
+  const reservations: {
+    lot: string;
+    date: string;
+    meal: string;
+    amount: number;
+  }[] = [];
+  const reserve = (
+    item: Recipe["ingredients"][number],
+    date: string,
+    meal?: string,
+  ) => {
+    let needed = item.amount;
+    const product = catalog.find((p) => p.id === item.id);
+    if (!product) return needed;
+    for (const lot of lots) {
+      const amount = Math.min(needed, usableAmount(lot, product, date));
+      if (!amount) continue;
+      if (meal) reservations.push({ lot: lot.id, date, meal, amount });
+      lot.amount -= amount;
+      needed -= amount;
+      if (!needed) break;
+    }
+    return needed;
+  };
+  for (const meal of sunday) {
+    for (const item of meal.ingredients) reserve(item, datePlus(start, -1));
+  }
+  const assumed = assumedPantry(profile, stock);
   const needs = new Map<string, number>();
   for (const [index, day] of meals.entries()) {
     const date = datePlus(start, index);
     for (const meal of day) {
-      if (completed.some((c) => c.date === date && c.meal === meal.meal)) continue;
+      if (completed.some((c) => c.date === date && c.meal === meal.meal)) {
+        continue;
+      }
       for (const item of meal.ingredients) {
-        let needed = item.amount;
-        const product = catalog.find((p) => p.id === item.id)!;
-        for (const lot of lots) {
-          if (
-            lot.ingredient !== item.id || lot.unit !== product.unit || lot.amount <= 0 ||
-            lot.expires && lot.expires < date
-          ) continue;
-          const amount = Math.min(needed, lot.amount);
-          reservations.push({ lot: lot.id, date, meal: meal.meal, amount });
-          lot.amount -= amount;
-          needed -= amount;
-          if (!needed) break;
-        }
+        if (assumed.has(item.id)) continue;
+        const needed = reserve(item, date, meal.meal);
         if (needed) needs.set(item.id, (needs.get(item.id) ?? 0) + needed);
       }
     }
@@ -318,6 +362,8 @@ function planPrefix({
     meals,
     reports: checked.map(({ daily, meals }) => ({ daily, meals })),
     reservations,
+    available: lots,
+    pantry: [...assumed],
     cart,
     cartOre,
     spentOre,

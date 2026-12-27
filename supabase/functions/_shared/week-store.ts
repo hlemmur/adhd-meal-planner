@@ -44,6 +44,7 @@ export async function planFromInventory(
     ...input,
     ...history,
     stock: snapshot.stock,
+    sunday: snapshot.sunday,
     spentOre: snapshot.spentOre,
   };
   const layout = buildLayout(planning);
