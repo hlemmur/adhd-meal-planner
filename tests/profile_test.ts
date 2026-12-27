@@ -1,5 +1,9 @@
-import { validateProfile } from "../supabase/functions/_shared/profile.ts";
-const profile = {
+import {
+  planningPriorities,
+  type Profile,
+  validateProfile,
+} from "../supabase/functions/_shared/profile.ts";
+const profile: Profile = {
   store: "BEA",
   exclusions: [],
   preferences: ["mild"],
@@ -31,4 +35,24 @@ Deno.test("profile changes are data, and invalid settings return field names onl
     if (!errors.includes(name)) throw Error(name);
   }
   if (errors.includes("invalid")) throw Error("leaked value");
+});
+
+Deno.test("private priorities preserve order and old profiles use defaults", () => {
+  const chosen = ["savings", "taste_fit"] as const;
+  if (
+    planningPriorities(profile).join() !==
+      "taste_fit,flavour_variety,texture_contrast,cooking_ease,inventory_use,savings"
+  ) throw Error("defaults");
+  const custom = { ...profile, priorities: [...chosen] };
+  if (
+    validateProfile(custom).length ||
+    planningPriorities(custom).join() !== chosen.join()
+  ) throw Error("custom");
+  for (
+    const priorities of [[], ["savings", "savings"], ["ignore_allergies"], null]
+  ) {
+    if (!validateProfile({ ...profile, priorities }).includes("priorities")) {
+      throw Error("invalid priorities");
+    }
+  }
 });

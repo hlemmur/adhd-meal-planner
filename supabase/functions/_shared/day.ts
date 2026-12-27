@@ -1,5 +1,11 @@
-import { type NutritionRecord, nutritionTargets, portion } from "./nutrition.ts";
-import type { Macros, Profile } from "./profile.ts";
+import {
+  deviation,
+  nutritionDeviations,
+  type NutritionRecord,
+  nutritionTargets,
+  portion,
+} from "./nutrition.ts";
+import { type Macros, planningPriorities, type Profile } from "./profile.ts";
 export type Ingredient = NutritionRecord & {
   tags: string[];
   proteinGroup?: string;
@@ -16,12 +22,11 @@ export type Recipe = {
 };
 export type Meal = Recipe & { nutrition: Macros; minutes: number };
 const keys = ["kcal", "protein", "fat", "carbs"] as const;
-function check(total: Macros, target: Macros, tolerance: number, meal: string) {
+function check(report: ReturnType<typeof nutritionDeviations>, meal: string) {
   for (const k of keys) {
-    if (
-      !Number.isFinite(total[k]) ||
-      Math.abs(total[k] - target[k]) > target[k] * tolerance + 1e-8
-    ) throw Error(meal + " " + k + " outside tolerance");
+    if (report[k].tier === null) {
+      throw Error(meal + " " + k + " outside tolerance");
+    }
   }
 }
 function present(value: unknown): value is string {
@@ -39,6 +44,26 @@ export function validateDay(
   profile: Profile,
   catalog: Ingredient[],
 ): Meal[] {
+  return checkedDay(input, profile, catalog).recipes;
+}
+export function checkedDay(
+  input: unknown,
+  profile: Profile,
+  catalog: Ingredient[],
+) {
+  const result = evaluateDay(input, profile, catalog);
+  for (const meal of result.meals) {
+    if (meal.time.tier === null) throw Error("Cooking time exceeded");
+    check(meal.nutrition, meal.meal);
+  }
+  check(result.daily, "daily");
+  return result;
+}
+export function evaluateDay(
+  input: unknown,
+  profile: Profile,
+  catalog: Ingredient[],
+) {
   const targets = nutritionTargets(profile);
   const slots = [
     "breakfast",
@@ -50,7 +75,7 @@ export function validateDay(
     throw Error("Missing meals");
   }
   const total = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
-  const meals = slots.map((meal) => {
+  const meals: Meal[] = slots.map((meal) => {
     const r = input.find((x: Recipe) => x?.meal === meal) as Recipe;
     if (
       !r || !present(r.title) || !present(r.cuisine) ||
@@ -68,7 +93,6 @@ export function validateDay(
       }
       return sum + s.minutes;
     }, 0);
-    if (minutes > profile.cookingMinutes) throw Error("Cooking time exceeded");
     const instructions = [r.title, ...r.steps.map((s) => s.text)].join(" ")
       .toLowerCase();
     if (
@@ -95,7 +119,6 @@ export function validateDay(
       });
       for (const k of keys) nutrition[k] += values[k];
     }
-    check(nutrition, targets[meal], .15, meal);
     for (const k of keys) total[k] += nutrition[k];
     return {
       meal,
@@ -112,8 +135,15 @@ export function validateDay(
       minutes,
     };
   });
-  check(total, targets.daily, .1, "daily");
-  return meals;
+  return {
+    recipes: meals,
+    daily: nutritionDeviations(total, targets.daily),
+    meals: meals.map((m, i) => ({
+      meal: m.meal,
+      time: deviation(m.minutes, profile.cookingMinutes, true),
+      nutrition: nutritionDeviations(m.nutrition, targets[slots[i]!]),
+    })),
+  };
 }
 export type Progress = {
   attempt: number;
@@ -231,6 +261,7 @@ export async function generateDay(
     ingredients,
     equipment: profile.equipment,
     preferences: profile.preferences,
+    priorities: planningPriorities(profile),
     exclusions: profile.exclusions,
     minutes: profile.cookingMinutes,
     avoidDishSignatures: limits?.used.map((key) => JSON.parse(key)),

@@ -9,7 +9,7 @@ import {
 import { nutritionTargets } from "./nutrition.ts";
 import { planWeek, type Product, type WeekInput } from "./week.ts";
 import { pricePacks } from "./bea.ts";
-import type { Macros } from "./profile.ts";
+import { type Macros, planningPriorities } from "./profile.ts";
 type Selection = Pick<Recipe, "meal" | "ingredients">;
 type Candidate = {
   meal: Selection;
@@ -252,6 +252,7 @@ export async function writeWeek(
     equipment: profile.equipment,
     minutes: profile.cookingMinutes,
     preferences: profile.preferences,
+    priorities: planningPriorities(profile),
     exclusions: profile.exclusions,
     feedback: input.feedback,
     history: input.history?.map((m) => m.title),

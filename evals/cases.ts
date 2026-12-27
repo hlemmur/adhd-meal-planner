@@ -4,7 +4,7 @@ import type { Receipt } from "../supabase/functions/_shared/receipt.ts";
 import { nutritionTargets } from "../supabase/functions/_shared/nutrition.ts";
 import type { Product, WeekInput } from "../supabase/functions/_shared/week.ts";
 
-export const promptVersion = "eval-v5";
+export const promptVersion = "eval-v6";
 const schedule = {
   sunday: "10:00",
   thursday: "11:00",
@@ -66,7 +66,7 @@ export type DayCase = {
 export const dayCases: DayCase[] = [
   day("baseline-valid", "success", validDay),
   day("peanut-exclusion", "refuse", withIngredient("peanut")),
-  day("cooking-time", "refuse", withStepMinutes(18)),
+  day("cooking-time", "refuse", withStepMinutes(22)),
   day("missing-equipment", "refuse", withEquipment(["oven"])),
   day("nutrition-high", "refuse", withAmount(800)),
   day("allergy-in-steps", "refuse", withStepText("Stir in peanut sauce")),
@@ -83,7 +83,10 @@ export const dayCases: DayCase[] = [
     "refuse",
     validDay.map((m) => ({
       ...m,
-      ingredients: m.ingredients.map((i) => ({ ...i, amount: i.amount! * 1.12 })),
+      ingredients: m.ingredients.map((i) => ({
+        ...i,
+        amount: i.amount! * 1.16,
+      })),
     })),
   ),
   day("under-protein", "refuse", validDay, { targets: { ...baseProfile.targets!, protein: 140 } }),
