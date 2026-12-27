@@ -1,0 +1,493 @@
+{
+  "version": 1,
+  "scope": "Independent synthetic examples. Prices are in integer öre, quantities in g or ml and times in minutes.",
+  "policy": {
+    "example": "illustrative_profile",
+    "source": "private_configuration",
+    "always_enforce": [
+      "exclusions",
+      "safe_stock",
+      "weekly_spending_ceiling",
+      "allergies",
+      "available_equipment",
+      "excluded_products"
+    ],
+    "soft_target": {
+      "cart_fraction": 0.8
+    },
+    "fallback": {
+      "strategy": "best_affordable",
+      "report_deviations": true,
+      "adjust_by_chat": true,
+      "occasional_tiers": [
+        0.1,
+        0.15
+      ],
+      "require_measurable_benefit": true
+    },
+    "future_source": "short_onboarding_survey",
+    "normal_selection": {
+      "tolerance_fraction": {
+        "per_meal": 0.05,
+        "daily_and_weekly_default": 0.05
+      },
+      "check_each": [
+        "kcal",
+        "protein",
+        "fat",
+        "carbs"
+      ],
+      "prefer": [
+        "taste_fit",
+        "flavour_variety",
+        "texture_contrast"
+      ],
+      "over": "closer_numeric_match"
+    },
+    "tiers": {
+      "fractions": [
+        0.05,
+        0.1,
+        0.15
+      ],
+      "nutrition": "absolute relative error",
+      "time": "relative overrun",
+      "cart": "relative overrun above 80% target including confirmed spending",
+      "coverage": "percentage points below target across eligible meals",
+      "rotation": "fraction of eligible meals with justified repeats",
+      "cuisine_diversity": "individual thresholds by family count",
+      "categorical_targets": {
+        "cuisine_families": [
+          4,
+          3,
+          2
+        ],
+        "formats": [
+          7,
+          5,
+          4
+        ],
+        "flavours": [
+          6,
+          5,
+          4
+        ],
+        "methods": [
+          5,
+          4,
+          3
+        ]
+      },
+      "repair_attempts_per_level": 2
+    },
+    "skip_policy": {
+      "proposed_threshold": 3,
+      "action": "reduce_rank",
+      "ask": false,
+      "exclude": false
+    },
+    "cuisine": {
+      "exploration": "open_within_taste_profile",
+      "unfamiliar_cuisine_quota": null,
+      "positive_signals": [
+        "preferred_family",
+        "liked_ingredients",
+        "flavours",
+        "textures",
+        "techniques"
+      ],
+      "proposed_family_targets": [
+        4,
+        3,
+        2
+      ]
+    }
+  },
+  "discovery": {
+    "policy": "discovery",
+    "target_fraction": "2/3",
+    "minimum_fraction": 0.5,
+    "round_minimum": "up",
+    "examples": [
+      {
+        "recipes": 21,
+        "target": 14,
+        "minimum": 11
+      },
+      {
+        "recipes": 28,
+        "target": 19,
+        "minimum": 14
+      }
+    ],
+    "ingredient_limit": null,
+    "effort_metrics": [
+      "active_prep_minutes",
+      "elapsed_minutes"
+    ],
+    "familiar_after": [
+      "confirmed_cooked",
+      "confirmed_eaten"
+    ],
+    "no_change_on": [
+      "proposed",
+      "accepted",
+      "liked_only",
+      "skipped",
+      "no_response"
+    ],
+    "exclude_explicit_dislikes": true
+  },
+  "weekly_counts": {
+    "status": "agreed",
+    "tiers_percent": [
+      5,
+      10,
+      15
+    ],
+    "allowed_exceptions": "floor(eligible_meals * tier_percent / 100)",
+    "minimum_new": "max(ceil(recipes / 2), target_new - allowed_exceptions)",
+    "examples": [
+      {
+        "recipes": 21,
+        "target_new": 14,
+        "minimum_new": [
+          13,
+          12,
+          11
+        ]
+      },
+      {
+        "recipes": 28,
+        "target_new": 19,
+        "minimum_new": [
+          18,
+          17,
+          15
+        ]
+      }
+    ]
+  },
+  "protein_exception": {
+    "illustrative_case": true,
+    "first": "Monday salmon rice bowl",
+    "next": "Tuesday salmon cakes with slaw",
+    "same_dish": false,
+    "same_primary_protein": true,
+    "exception_reason": "opened_lot_expires_tuesday",
+    "usable_grams_saved": 120,
+    "decision": "eligible_for_occasional_reuse"
+  },
+  "concept": {
+    "example": "Crispy chickpea flatbread with lemon yogurt and cucumber",
+    "method": "pan crisp",
+    "textures": [
+      "crisp",
+      "cool",
+      "creamy"
+    ],
+    "adjustable": [
+      "chickpeas",
+      "flatbread"
+    ],
+    "required_components": {
+      "sauce": [
+        "yogurt",
+        "lemon"
+      ],
+      "crunch": [
+        "cucumber"
+      ]
+    },
+    "pantry": [
+      "oil",
+      "cumin",
+      "salt"
+    ],
+    "check": "Measure oil and sauce before fitting portions."
+  },
+  "price_estimate": {
+    "example": "same_pack_history",
+    "regular_prices_ore": [
+      3900,
+      4200
+    ],
+    "margin_pct": 10,
+    "estimated_pack_ore": 4620,
+    "missing_g": 20,
+    "pack_g": 200,
+    "packs": 1,
+    "cart_line_ore": 4620,
+    "stock": "unknown",
+    "product_id": "pack-1",
+    "source": "same_store_regular_price_history"
+  },
+  "unresolved_ingredient": {
+    "illustrative_case": "tahini dressing",
+    "nutrition_status": "verified",
+    "needed_g": 30,
+    "confirmed_usable_g": 10,
+    "missing_g": 20,
+    "store_pack": null,
+    "price_ore": null,
+    "availability": "unknown",
+    "purchase_status": "unresolved",
+    "eligible_for_priced_cart": false
+  },
+  "shopping_request": {
+    "example": "They are out of salmon",
+    "intent": "find_substitute",
+    "scope": "current_trip",
+    "affected_meals": 2,
+    "proposed_product": "rainbow trout",
+    "cart_delta_ore": -1200,
+    "plan_changed": false,
+    "purchase_recorded": false
+  },
+  "proposal": {
+    "example": true,
+    "week_version": 3,
+    "proposal": "awaiting_acceptance",
+    "meals": 21,
+    "new_recipes": 14,
+    "spending_ore": {
+      "ceiling": 46000,
+      "target": 36800,
+      "confirmed": 0,
+      "remaining_cart": 41200,
+      "reserve_used": 4400,
+      "remaining_budget": 4800
+    },
+    "estimated_lines": 1,
+    "exceptions": [
+      {
+        "criterion": "cart_target",
+        "reason": "preserve_portions",
+        "tier": 3
+      },
+      {
+        "criterion": "protein_rotation",
+        "count": 1,
+        "reason": "finish_opened_pack",
+        "tier": 1
+      }
+    ],
+    "delivery": {
+      "menu": "sent",
+      "shopping_list": "sent"
+    },
+    "purchase_recorded": false
+  },
+  "baseline_comparison": {
+    "original": {
+      "case_id": "tight-budget:1",
+      "days": 7,
+      "target_kcal_per_day": 2000,
+      "observed_kcal_per_day_approx": 1840,
+      "cart_sek": 366,
+      "target_cart_sek": 368,
+      "ceiling_sek": 460
+    },
+    "alternative": {
+      "case_id": "tight-budget:1",
+      "cost_ore": 34400,
+      "day_totals": {
+        "kcal": 2000.12,
+        "protein_g": 99.92,
+        "carbs_g": 250,
+        "fat_g": 62.584
+      },
+      "daily_amounts": {
+        "grain_g": 310,
+        "protein_food_g": 327,
+        "vegetable_g": 350,
+        "oil_ml": 46.4
+      },
+      "shares": [
+        0.25,
+        0.35,
+        0.4
+      ],
+      "round_to": 0.1,
+      "zero_based_rotation": {
+        "grain": "[rice,couscous,pasta,oats][(day+slot)%4]",
+        "protein": "[soy-strips,seitan][day%2]",
+        "vegetable": "[carrot,tomato,cucumber,pepper,spinach,cabbage,leek][(3*day+slot)%7]"
+      },
+      "packs": {
+        "grain": 7,
+        "soy": 3,
+        "seitan": 2,
+        "vegetables": 7,
+        "oil": 1
+      }
+    },
+    "scope": "Arithmetic under the previous validator only. The alternative repeats a protein within each day."
+  },
+  "profile": {
+    "store": "ICA Kvantum BEA",
+    "timezone": "Europe/Stockholm",
+    "budget_ore": 46000,
+    "targets": {
+      "kcal": 2000,
+      "protein_g": 100,
+      "carbs_g": 250,
+      "fat_g": 60
+    },
+    "shares": {
+      "breakfast": 0.25,
+      "lunch": 0.35,
+      "dinner": 0.4
+    },
+    "equipment": [
+      "stove"
+    ],
+    "time_target_min": 20,
+    "exclusions": [
+      "peanut"
+    ],
+    "taste": {
+      "preferred_cuisines": [
+        "levantine"
+      ],
+      "flavours": [
+        "citrus",
+        "herbs"
+      ],
+      "textures": [
+        "crisp",
+        "creamy"
+      ]
+    },
+    "pantry": {
+      "assumed": [
+        "salt",
+        "cumin",
+        "oil"
+      ],
+      "missing": [
+        "vinegar"
+      ]
+    },
+    "priorities": [
+      "taste_fit",
+      "flavour_variety",
+      "texture_contrast",
+      "cooking_ease",
+      "inventory_use",
+      "savings"
+    ]
+  },
+  "snapshot": {
+    "week_start": "2027-01-04",
+    "shopping_date": "2027-01-03",
+    "profile_revision": 1,
+    "stock_revision": 8,
+    "price_snapshot": "prices-1",
+    "confirmed_spend_ore": 0
+  },
+  "ingredient": {
+    "id": "tahini",
+    "allergens": [
+      "sesame"
+    ],
+    "basis": "raw",
+    "unit": "g",
+    "nutrition_ref": "example-label-v1",
+    "products": [
+      {
+        "id": "pack-1",
+        "size_g": 200,
+        "store": "ICA Kvantum BEA",
+        "channel": "store",
+        "availability": "unknown",
+        "price_ref": "prices-1"
+      }
+    ],
+    "nutrition_per_100g": {
+      "kcal": 600,
+      "protein_g": 18,
+      "carbs_g": 6,
+      "fat_g": 56
+    }
+  },
+  "inventory_lot": {
+    "id": "lot-1",
+    "ingredient_id": "tahini",
+    "remaining_g": 10,
+    "confidence": "confirmed",
+    "opened": true,
+    "expires": "2027-01-06",
+    "reserved_g": 10
+  },
+  "purchase": {
+    "source": "typed",
+    "product": "cod",
+    "amount_g": 400,
+    "paid_ore": 6900,
+    "confirmed": true,
+    "receipt_match": "same_purchase",
+    "additional_spend_ore": 0
+  },
+  "feedback": {
+    "dish_id": "example-bowl",
+    "event": "done",
+    "actual_dish_id": "example-bowl",
+    "like": true,
+    "signals": [
+      {
+        "component": "lime dressing",
+        "sentiment": "positive"
+      }
+    ]
+  },
+  "planning_job": {
+    "week_start": "2027-01-04",
+    "planning": "published",
+    "proposal_version": 3,
+    "delivery": "partial",
+    "next_message_index": 1
+  },
+  "evaluation": {
+    "criterion": "prep_time",
+    "target_minutes": 20,
+    "actual_minutes": 22,
+    "deviation_fraction": 0.1,
+    "tier": 2,
+    "reason": "Adds a fresh crunchy topping",
+    "hard_violations": []
+  },
+  "recipe": {
+    "concept": "chickpea_flatbread",
+    "meal": "lunch",
+    "servings": 1,
+    "ingredients_g": {
+      "chickpeas": 120,
+      "flatbread": 80,
+      "cucumber": 90,
+      "yogurt": 60,
+      "lemon": 10,
+      "cumin": 1,
+      "salt": 1
+    },
+    "oil_ml": 5,
+    "steps": [
+      {
+        "text": "Mix yogurt and lemon. Slice cucumber.",
+        "minutes": 4,
+        "heat": "off"
+      },
+      {
+        "text": "Crisp cooked chickpeas in oil with cumin and salt.",
+        "minutes": 6,
+        "heat": "medium"
+      },
+      {
+        "text": "Warm flatbread and assemble with cucumber and sauce.",
+        "minutes": 3,
+        "heat": "low"
+      }
+    ],
+    "elapsed_minutes": 13
+  }
+}
