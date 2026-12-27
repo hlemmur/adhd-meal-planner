@@ -6,7 +6,7 @@ import {
   writeWeek,
 } from "../supabase/functions/_shared/layout.ts";
 import { mainProtein, type Recipe } from "../supabase/functions/_shared/day.ts";
-import { planWeek } from "../supabase/functions/_shared/week.ts";
+import { chooseWeek, planWeek, priceBasket } from "../supabase/functions/_shared/week.ts";
 
 Deno.test("equally priced staples rotate even when vegetables alone could satisfy uniqueness", () => {
   const entry = structuredClone(weeklyProfiles[0]!);
@@ -240,4 +240,94 @@ Deno.test("resume a deferred recipe request from fitted concepts without calling
     );
   }, { previous: checkpoint });
   if (calls !== 3 || second.status !== "ready") throw Error("replayed concepts");
+});
+
+Deno.test("344 SEK pack arithmetic is independent of the single-protein day rule", () => {
+  const entry = weeklyProfiles[1]!;
+  const needs = new Map<string, number>();
+  const grains = ["rice", "couscous", "pasta", "oats"];
+  const veg = ["carrot", "tomato", "cucumber", "pepper", "spinach", "cabbage", "leek"];
+  const meals = structuredClone(entry.days) as Recipe[][];
+  for (const [d, day] of meals.entries()) {
+    for (const [i, meal] of day.entries()) {
+      meal.ingredients = [
+        { id: grains[(d + i) % 4]!, amount: 310 },
+        { id: d % 2 ? "seitan" : "soy-strips", amount: 327 },
+        { id: veg[(3 * d + i) % 7]!, amount: 350 },
+        { id: "oil", amount: 46.4 },
+      ].map((item) => ({
+        ...item,
+        amount: Math.round(item.amount * [.25, .35, .4][i]! * 10) / 10,
+      }));
+      for (const item of meal.ingredients) {
+        needs.set(item.id, (needs.get(item.id) ?? 0) + item.amount);
+      }
+    }
+  }
+  const cart = priceBasket(needs, entry.catalog, entry.context, entry.profile);
+  if (cart.reduce((sum, c) => sum + c.ore, 0) !== 34400) throw Error("arithmetic");
+  try {
+    chooseWeek({
+      ...entry,
+      profile: { ...entry.profile, pantry: { assumed: [], missing: ["oil"] } },
+    }, [meals]);
+  } catch (e) {
+    if (String(e).includes("Repeated protein")) return;
+    throw e;
+  }
+  throw Error("single protein day accepted");
+});
+
+Deno.test("two targeted repair attempts keep a viable affordable week when repairs fail", async () => {
+  const entry = weeklyProfiles[0]!;
+  const profile = { ...entry.profile, budgetSek: 350 };
+  const calls: string[] = [];
+  const result = await generateConceptWeek({ ...entry, profile }, (prompt) => {
+    const data = JSON.parse(prompt);
+    if (data.concepts && !data.repair) {
+      return Promise.resolve(
+        JSON.stringify(
+          (entry.days as Recipe[][]).flat().map((recipe, index) => ({
+            index,
+            meal: recipe.meal,
+            cuisine: recipe.cuisine,
+            method: "pan crisp",
+            style: "bowl",
+            flavour: "citrus",
+            texture: "crisp",
+            equipment: recipe.equipment,
+            ingredients: recipe.ingredients.map((item, i) => ({
+              ...item,
+              role: ["base", "main", "vegetable", "pantry"][i],
+            })),
+          })),
+        ),
+      );
+    }
+    if (data.repair) {
+      calls.push(data.repair.criterion);
+      if (data.concepts.length !== 1) throw Error("not targeted");
+      return Promise.resolve("[]");
+    }
+    return Promise.resolve(
+      JSON.stringify(
+        data.weeklyRecipes.map((item: { index: number; ingredients: { name: string }[] }) => ({
+          index: item.index,
+          title: "Dish " + item.index,
+          cuisine: "example",
+          equipment: ["stove"],
+          steps: [{ text: "Prep", heat: "off", minutes: 2 }, {
+            text: "Cook " + item.ingredients.map((i) => i.name).join(" "),
+            heat: "medium",
+            minutes: 10,
+          }, { text: "Serve", heat: "off", minutes: 1 }],
+        })),
+      ),
+    );
+  });
+  if (
+    result.status !== "ready" || calls.join() !== "cart_target,cart_target" ||
+    result.plan.cartOre !== 34200 ||
+    !result.plan.exceptions.some((e) => e.criterion === "cart_target")
+  ) throw Error("lost viable week");
 });

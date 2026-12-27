@@ -64,13 +64,14 @@ export function checkedDay(
   input: unknown,
   profile: Profile,
   catalog: Ingredient[],
+  allowShortfall = false,
 ) {
   const result = evaluateDay(input, profile, catalog);
   for (const meal of result.meals) {
     if (meal.time.tier === null) throw Error("Cooking time exceeded");
-    check(meal.nutrition, meal.meal);
+    if (!allowShortfall) check(meal.nutrition, meal.meal);
   }
-  check(result.daily, "daily");
+  if (!allowShortfall) check(result.daily, "daily");
   return result;
 }
 export function evaluateDay(

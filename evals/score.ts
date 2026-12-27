@@ -1,6 +1,6 @@
 import { validateDay } from "../supabase/functions/_shared/day.ts";
 import { reviewReceipt } from "../supabase/functions/_shared/receipt.ts";
-import { planWeek } from "../supabase/functions/_shared/week.ts";
+import { chooseWeek } from "../supabase/functions/_shared/week.ts";
 import { validateConfiguration } from "../supabase/functions/_shared/config.ts";
 import {
   type DayCase,
@@ -47,7 +47,7 @@ export function scoreDayCase(entry: DayCase): Score {
 export function scoreWeeklyCase(entry: WeeklyCase): Score {
   const started = Date.now();
   try {
-    planWeek(entry);
+    chooseWeek(entry, [entry.days]);
     return {
       id: entry.id,
       kind: "success",

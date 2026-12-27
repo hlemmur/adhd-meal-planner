@@ -4,7 +4,7 @@ import type { Receipt } from "../supabase/functions/_shared/receipt.ts";
 import { nutritionTargets } from "../supabase/functions/_shared/nutrition.ts";
 import type { Product, WeekInput } from "../supabase/functions/_shared/week.ts";
 
-export const promptVersion = "eval-v7";
+export const promptVersion = "eval-v8";
 const schedule = {
   sunday: "10:00",
   thursday: "11:00",
@@ -207,6 +207,8 @@ const products = [
     product(n, vegetables, 1300, 500)
   ),
 ];
+const extras = ["Peas", "Lentils", "Beans", "Chickpeas", "Hemp", "Lupin"]
+  .map((name) => product(name, protein, 1200, 500, name.toLowerCase()));
 function week(
   id: string,
   settings: Partial<Profile>,
@@ -216,10 +218,10 @@ function week(
   const profile = { ...baseProfile, budgetSek: 650, exclusions: [], preferences: [], ...settings };
   const targets = nutritionTargets(profile);
   const days = Array.from({ length: 7 }, (_, d) => {
-    const main = sources[d % 2]!;
     return (["breakfast", "lunch", "dinner", "snacks"] as const).filter((slot) =>
       targets[slot].kcal > 0
     ).map((slot, i) => {
+      const main = i === 0 ? sources[d % 2]! : extras[(d % 2) * 3 + i - 1]!.id;
       const factor = targets[slot].kcal / 2000;
       const base = products[(i + d) % 4]!;
       const side = products[9 + d]!;
@@ -244,7 +246,7 @@ function week(
     id,
     profile,
     days,
-    catalog: products,
+    catalog: [...products, ...extras],
     stock: [],
     spentOre: 0,
     context,
@@ -266,7 +268,7 @@ export const weeklyProfiles: WeeklyCase[] = [
     },
     ["seitan", "soy-strips"],
     {
-      catalog: products.map((p) => ({
+      catalog: [...products, ...extras].map((p) => ({
         ...p,
         pack: { ...p.pack!, source: "https://other.example.invalid/shop", packSize: 1000 },
       })),
