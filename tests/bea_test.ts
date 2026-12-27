@@ -1,3 +1,4 @@
+import { freshCatalog } from "../supabase/functions/_shared/week-store.ts";
 import {
   currentPack,
   estimateFromHistory,
@@ -108,6 +109,28 @@ Deno.test("read only the offer array from a page with unrelated JavaScript", () 
     '"usesLeft":undefined,"condition":""',
   );
   if (parseBea(page, now).length !== 1) throw Error("missing offer");
+});
+Deno.test("Sunday pricing uses the same post-fetch clock for offer matching and the cart", async () => {
+  const observedAt = "2026-12-27T09:00:01Z";
+  const before = "2026-12-27T09:00:00Z";
+  let fetched = false;
+  const promo = parseBea(html(offer), observedAt)[0]!;
+  const staple = { ...promo, observedAt: now, validTo: "", bundle: 1, bundleOre: 4585 };
+  const snapshot = await freshCatalog(101, { ...context, now: before }, {
+    database: (name) => Promise.resolve(name === "latest_catalog" ? [{ pack: staple }] : null),
+    fetchPage: () => {
+      fetched = true;
+      return Promise.resolve(new Response(html(offer)));
+    },
+    clock: () => fetched ? observedAt : before,
+  });
+  const pack = snapshot.catalog[0]?.pack;
+  if (
+    !pack || pack.observedAt !== observedAt || snapshot.context.now !== observedAt ||
+    pricePacks(pack, 2, snapshot.context)?.ore !== 7500
+  ) {
+    throw Error("Fresh offer was lost before the cart was priced");
+  }
 });
 Deno.test("Sunday pricing uses exact eligible offers and conservative estimates for stale staples", () => {
   const promo = parseBea(html(offer), now)[0]!;

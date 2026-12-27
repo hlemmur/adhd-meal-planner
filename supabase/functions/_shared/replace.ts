@@ -30,7 +30,8 @@ export async function replaceMeal(chat: number, state: State, action: string) {
     member: false,
     selfScan: false,
   };
-  const catalog = await freshCatalog(chat, context);
+  const pricing = await freshCatalog(chat, context);
+  const { catalog } = pricing;
   const generate = geminiGenerator(
     Deno.env.get("GEMINI_API_KEY") ?? "",
     Deno.env.get("GEMINI_MODEL") ?? "",
@@ -73,7 +74,7 @@ export async function replaceMeal(chat: number, state: State, action: string) {
       profile,
       days,
       catalog,
-      context,
+      context: pricing.context,
       stock: snapshot.stock,
       spentOre: snapshot.spentOre,
     });

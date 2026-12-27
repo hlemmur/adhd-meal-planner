@@ -7,16 +7,28 @@ import { rpc } from "./rpc.ts";
 import type { State } from "./checklist.ts";
 import { currentPack, refreshBea, type ShoppingContext } from "./bea.ts";
 import { validateProfile } from "./profile.ts";
-export async function freshCatalog(chat: number, context: ShoppingContext) {
-  const products = await rpc("latest_catalog", { p_chat: chat }) as WeekInput["catalog"] | null;
-  if (!products?.length) return [];
-  const offers = await refreshBea(async (items) => {
-    await rpc("save_bea", { p_items: items });
-  });
-  return products.map((item) => ({
+export async function freshCatalog(
+  chat: number,
+  context: ShoppingContext,
+  { database = rpc, fetchPage = fetch, clock = () => new Date().toISOString() } = {},
+) {
+  const products = await database("latest_catalog", { p_chat: chat }) as
+    | WeekInput["catalog"]
+    | null;
+  if (!products?.length) return { catalog: [], context };
+  const offers = await refreshBea(
+    async (items) => {
+      await database("save_bea", { p_items: items });
+    },
+    fetchPage,
+    clock,
+  );
+  const pricedAt = { ...context, now: clock() };
+  const catalog = products.map((item) => ({
     ...item,
-    pack: item.pack ? currentPack(item.pack, offers, context) ?? undefined : undefined,
+    pack: item.pack ? currentPack(item.pack, offers, pricedAt) ?? undefined : undefined,
   }));
+  return { catalog, context: pricedAt };
 }
 
 export async function planFromInventory(
@@ -65,12 +77,13 @@ export async function proposeSunday(
     member: false,
     selfScan: false,
   };
-  const catalog = await freshCatalog(chat, context);
+  const snapshot = await freshCatalog(chat, context);
+  const { catalog } = snapshot;
   if (!catalog.some((i) => i.pack)) return "Update ingredient prices before Sunday planning.";
   const result = await planFromInventory(chat, "sunday:" + date, {
     profile,
     catalog,
-    context,
+    context: snapshot.context,
   }, geminiGenerator(Deno.env.get("GEMINI_API_KEY") ?? "", Deno.env.get("GEMINI_MODEL") ?? ""));
   if (result.status === "deferred") return "deferred";
   if (result.status !== "ready" || !("version" in result) || !result.plan) {

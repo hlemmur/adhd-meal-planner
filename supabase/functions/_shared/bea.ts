@@ -203,14 +203,16 @@ export type ShoppingContext = {
 export async function refreshBea(
   save: (items: Observation[]) => Promise<void>,
   fetchPage: typeof fetch = fetch,
-  now?: string,
+  now?: string | (() => string),
 ) {
   const response = await fetchPage(beaUrl, {
     redirect: "error",
     signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) throw Error("BEA source unavailable");
-  const items = parseBea(await response.text(), now ?? new Date().toISOString());
+  const html = await response.text();
+  const observedAt = typeof now === "function" ? now() : now ?? new Date().toISOString();
+  const items = parseBea(html, observedAt);
   await save(items);
   return items;
 }
