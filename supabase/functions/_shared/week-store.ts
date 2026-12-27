@@ -5,7 +5,7 @@ import { generateWeek, weekForPurchase, type WeekInput } from "./week.ts";
 import type { Profile } from "./profile.ts";
 import { rpc } from "./rpc.ts";
 import type { State } from "./checklist.ts";
-import { currentPack, refreshBea, type ShoppingContext } from "./bea.ts";
+import { currentPack, type Observation, type ShoppingContext, sundayOffers } from "./bea.ts";
 import { validateProfile } from "./profile.ts";
 export async function freshCatalog(
   chat: number,
@@ -16,17 +16,18 @@ export async function freshCatalog(
     | WeekInput["catalog"]
     | null;
   if (!products?.length) return { catalog: [], context };
-  const offers = await refreshBea(
-    async (items) => {
-      await database("save_bea", { p_items: items });
-    },
-    fetchPage,
-    clock,
-  );
+  const offers = await sundayOffers(fetchPage, clock);
+  if (offers.length) await database("save_bea", { p_items: offers });
   const pricedAt = { ...context, now: clock() };
+  const history = await database("bea_history", { p_chat: chat, p_at: pricedAt.now }) as
+    | Observation[]
+    | null;
   const catalog = products.map((item) => ({
     ...item,
-    pack: item.pack ? currentPack(item.pack, offers, pricedAt) ?? undefined : undefined,
+    pack: item.pack
+      ? currentPack(item.pack, offers, pricedAt, history ?? []) ??
+        { ...item.pack, regularOre: null, validTo: "", bundleOre: 0 }
+      : undefined,
   }));
   return { catalog, context: pricedAt };
 }
@@ -79,7 +80,7 @@ export async function proposeSunday(
   };
   const snapshot = await freshCatalog(chat, context);
   const { catalog } = snapshot;
-  if (!catalog.some((i) => i.pack)) return "Update ingredient prices before Sunday planning.";
+  if (!catalog.length) return "Update the ingredient catalog before Sunday planning.";
   const result = await planFromInventory(chat, "sunday:" + date, {
     profile,
     catalog,

@@ -64,7 +64,18 @@ array of verified BEA observations. Each record requires a numeric barcode strin
 (`ean`), `name`, `brand`, `category`, `packSize`, `unit` (g or ml), `channel`
 (store or online), `regularOre` in öre, ISO `observedAt`, ICA `source` URL and
 short `evidence` description. Keep personal information out of evidence.
-Run `tests/bea.sql` on a migrated local stack to verify duplicate imports.
+For a verified in-store estimate, replace `regularOre` with one of these fields.
+
+- `receipt` contains `amount`, `unit` and `undiscountedOre` for a confirmed line
+  with an exact number of the target packs.
+- `comparable` contains the other product's `ean`, `packSize`, `unit`, `regularOre`,
+  `productType` and `quality`. Set `sameTypeAndQuality` to true only after checking
+  both products. Use the same unit for both packs.
+
+The planner normalises indirect prices to the target pack and adds 10% when
+direct evidence is unavailable. It retries the offer page three times in total
+and uses regular evidence if the page stays unavailable. Run `tests/bea.sql`
+and `tests/price_history.sql` on a migrated local stack to check imports and access.
 
 ## Architecture and references
 
