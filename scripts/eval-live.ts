@@ -1,5 +1,5 @@
 import type { MealGenerator, Progress } from "../supabase/functions/_shared/day.ts";
-import { buildLayout, writeWeek } from "../supabase/functions/_shared/layout.ts";
+import { generateConceptWeek } from "../supabase/functions/_shared/layout.ts";
 import { dayCases, refusalCases, weeklyProfiles } from "../evals/cases.ts";
 import { type Score, scoreDayCase, scoreWeeklyCase } from "../evals/score.ts";
 import { boundReached, liveDay } from "./eval-helpers.ts";
@@ -71,10 +71,10 @@ export async function runLiveEval(
       const id = entry.id + ":" + run;
       if (weeks.some((r) => r.id === id)) continue;
       const started = Date.now();
-      const layout = buildLayout(entry);
-      const result = layout
-        ? await writeWeek(entry, layout, generate)
-        : { status: "failed" as const, reason: "No feasible selection" };
+      const result = await generateConceptWeek(entry, generate, {
+        previous: pending[id]?.recipe,
+        save: (recipe) => save(id)({ attempt: 1, recipe }),
+      });
       if (result.status === "deferred") return finish(true);
       pending = {};
       if (result.status === "ready") {

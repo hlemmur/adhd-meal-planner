@@ -1,5 +1,10 @@
 import { refusalCases, weeklyProfiles } from "../evals/cases.ts";
-import { buildLayout, writeWeek } from "../supabase/functions/_shared/layout.ts";
+import {
+  buildLayout,
+  fitConcept,
+  generateConceptWeek,
+  writeWeek,
+} from "../supabase/functions/_shared/layout.ts";
 import { mainProtein, type Recipe } from "../supabase/functions/_shared/day.ts";
 import { planWeek } from "../supabase/functions/_shared/week.ts";
 
@@ -68,4 +73,171 @@ Deno.test("weekly ingredient selections meet all hard checks before recipe gener
     if (plan.usesMargin) throw Error("A cheaper valid week fits the target for " + entry.id);
   }
   if (buildLayout(refusalCases[0]!)) throw Error("infeasible");
+});
+
+Deno.test("fit eight verified ingredients while preserving 3 g herbs and measured oil", () => {
+  const entry = structuredClone(weeklyProfiles[0]!);
+  const ingredients = [
+    { id: "rice", role: "base", amount: 100 },
+    { id: "turkey", role: "main", amount: 100 },
+    { id: "carrot", role: "vegetable", amount: 60 },
+    { id: "oil", role: "pantry", amount: 5 },
+    { id: "herb", role: "accent", amount: 3 },
+    { id: "salt", role: "pantry", amount: 1 },
+    { id: "cumin", role: "pantry", amount: 1 },
+    { id: "tomato", role: "sauce", amount: 10 },
+  ];
+  for (const id of ["herb", "salt", "cumin"]) {
+    entry.catalog.push({
+      ...entry.catalog[0]!,
+      id,
+      name: id,
+      per100: { kcal: 0, carbs: 0, protein: 0, fat: 0 },
+      pack: id === "herb" ? entry.catalog[0]!.pack : undefined,
+    });
+  }
+  const dish = {
+    meal: "breakfast",
+    method: "pan crisp",
+    style: "bowl",
+    cuisine: "Greek",
+    flavour: "lemon",
+    texture: "crisp",
+    equipment: ["stove"],
+    ingredients,
+  };
+  const fitted = fitConcept(entry, dish);
+  if (
+    fitted.ingredients.length !== 8 ||
+    fitted.ingredients.find((i) => i.id === "herb")?.amount !== 3 ||
+    fitted.ingredients.find((i) => i.id === "oil")?.amount !== 5 ||
+    fitted.ingredients[0]!.amount === 100
+  ) throw Error("fixed accents");
+  for (
+    const change of [{ equipment: ["oven"] }, {
+      ingredients: [...ingredients, { id: "specialty-sauce", role: "sauce", amount: 12 }],
+    }]
+  ) {
+    try {
+      fitConcept(entry, { ...dish, ...change });
+    } catch {
+      continue;
+    }
+    throw Error("invalid concept");
+  }
+});
+
+Deno.test("taste shapes the concept before prose and a lost main triggers one targeted repair", async () => {
+  const entry = weeklyProfiles[0]!;
+  const run = async (preference: string) => {
+    const calls: number[] = [];
+    const result = await generateConceptWeek({
+      ...entry,
+      profile: {
+        ...entry.profile,
+        taste: { preferred_cuisines: [], flavours: [], textures: [preference] },
+      },
+    }, (prompt) => {
+      const data = JSON.parse(prompt);
+      if (data.concepts) {
+        const concepts = (entry.days as Recipe[][]).flat().map((recipe, index) => ({
+          index,
+          meal: recipe.meal,
+          cuisine: recipe.cuisine,
+          method: data.taste.textures[0],
+          style: "bowl",
+          flavour: "citrus",
+          texture: "crisp",
+          equipment: recipe.equipment,
+          ingredients: recipe.ingredients.map((item, i) => ({
+            ...item,
+            role: ["base", "main", "vegetable", "pantry"][i],
+          })),
+        }));
+        return Promise.resolve(JSON.stringify(concepts));
+      }
+      calls.push(data.weeklyRecipes.length);
+      const output = data.weeklyRecipes.map(
+        (item: { index: number; method: string; ingredients: { name: string }[] }) => {
+          if (item.method !== preference) throw Error("missing culinary direction");
+          const names = item.ingredients.map((i) => i.name).join(" ");
+          return {
+            index: item.index,
+            title: names,
+            cuisine: (entry.days as Recipe[][]).flat()[item.index]!.cuisine,
+            equipment: ["stove"],
+            steps: [{ text: "Prep", heat: "off", minutes: 2 }, {
+              text: calls.length === 1 && item.index === 2 ? "Cook" : item.method + " " + names,
+              heat: "medium",
+              minutes: 10,
+            }, { text: "Serve", heat: "off", minutes: 1 }],
+          };
+        },
+      );
+      return Promise.resolve(JSON.stringify(output));
+    });
+    if (result.status !== "ready" || calls.join() !== "21,1") {
+      throw Error(
+        "repair " + JSON.stringify(calls) + " " +
+          (result.status === "failed" ? result.reason : result.status),
+      );
+    }
+    return result.plan.meals[0]![0]!.method;
+  };
+  if (await run("pan crisp") === await run("steam")) throw Error("taste did not change concept");
+});
+
+Deno.test("resume a deferred recipe request from fitted concepts without calling the concept model twice", async () => {
+  const entry = weeklyProfiles[0]!;
+  let checkpoint: unknown;
+  let calls = 0;
+  const first = await generateConceptWeek(entry, (prompt) => {
+    calls++;
+    const data = JSON.parse(prompt);
+    if (!data.concepts) return Promise.reject({ status: 429 });
+    return Promise.resolve(
+      JSON.stringify(
+        (entry.days as Recipe[][]).flat().map((recipe, index) => ({
+          index,
+          meal: recipe.meal,
+          cuisine: recipe.cuisine,
+          method: "pan crisp",
+          style: "bowl",
+          flavour: "citrus",
+          texture: "crisp",
+          equipment: recipe.equipment,
+          ingredients: recipe.ingredients.map((item, i) => ({
+            ...item,
+            role: ["base", "main", "vegetable", "pantry"][i],
+          })),
+        })),
+      ),
+    );
+  }, {
+    save: (value: unknown) => {
+      checkpoint = value;
+      return Promise.resolve();
+    },
+  });
+  if (first.status !== "deferred" || !checkpoint) throw Error("missing checkpoint");
+  const second = await generateConceptWeek(entry, (prompt) => {
+    calls++;
+    const data = JSON.parse(prompt);
+    return Promise.resolve(
+      JSON.stringify(
+        data.weeklyRecipes.map((item: { index: number; ingredients: { name: string }[] }) => ({
+          index: item.index,
+          title: "Dish " + item.index,
+          cuisine: "example",
+          equipment: ["stove"],
+          steps: [{ text: "Prep", heat: "off", minutes: 2 }, {
+            text: "Cook " + item.ingredients.map((i) => i.name).join(" "),
+            heat: "medium",
+            minutes: 10,
+          }, { text: "Serve", heat: "off", minutes: 1 }],
+        })),
+      ),
+    );
+  }, { previous: checkpoint });
+  if (calls !== 3 || second.status !== "ready") throw Error("replayed concepts");
 });

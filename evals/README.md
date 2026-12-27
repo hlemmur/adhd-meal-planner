@@ -14,7 +14,7 @@ at least eight valid weeks, no deferred calls, all day and receipt checks, and
 the [human review](human-review.md). Day refusals and receipt checks use fixed
 inputs. Only feasible day and week generation calls the model.
 
-The minimum is 13 calls (three day cases and ten week requests).
+The minimum is 23 calls (three day cases and two requests for each of ten weeks).
 Allow extra calls for repairs and alternate baskets only within verified free quota.
 The runner is serial. Each invocation respects the configured cap. Run it again
 when free quota is available to resume a pending batch with the same model and

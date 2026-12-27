@@ -1,6 +1,8 @@
 import {
   allowed,
+  type Concept,
   dishHistory,
+  fitConceptPortions,
   mainIngredient,
   mainProtein,
   type MealGenerator,
@@ -18,7 +20,29 @@ import {
 } from "./week.ts";
 import { pricePacks } from "./bea.ts";
 import { type Macros, planningPriorities } from "./profile.ts";
-type Selection = Pick<Recipe, "meal" | "ingredients">;
+type Selection = Pick<Recipe, "meal" | "ingredients"> & { concept?: Concept };
+function eligibleProducts(input: Omit<WeekInput, "days">) {
+  const { profile, catalog, stock, context } = input;
+  const assumed = assumedPantry(profile, stock);
+  const start = input.start ?? weekForPurchase(context.shoppingDate);
+  return catalog.filter((item) =>
+    assumed.has(item.id) ||
+    item.pack && pricePacks(item.pack, 1, context) ||
+    stock.some((lot) => usableAmount(lot, item, start))
+  );
+}
+export function fitConcept(input: Omit<WeekInput, "days">, concept: Concept) {
+  const { profile, stock } = input;
+  const assumed = assumedPantry(profile, stock);
+  const result = fitConceptPortions(concept, profile, eligibleProducts(input));
+  if (
+    result.ingredients.some((i) =>
+      i.role === "pantry" && !assumed.has(i.id) &&
+      !profile.pantry?.assumed.includes(i.id)
+    )
+  ) throw Error("Unlisted pantry ingredient");
+  return result;
+}
 type Candidate = {
   meal: Selection;
   main: string;
@@ -246,13 +270,21 @@ export async function writeWeek(
   generate: MealGenerator,
 ) {
   const { profile, catalog } = input;
-  const meals = layout.flat().map((m, index) => ({
+  const selections = layout.flat();
+  const meals = selections.map((m, index) => ({
     index,
     meal: m.meal,
+    method: m.concept?.method,
+    style: m.concept?.style,
+    cuisine: m.concept?.cuisine,
+    flavour: m.concept?.flavour,
+    texture: m.concept?.texture,
+    equipment: m.concept?.equipment,
     ingredients: m.ingredients.map((i) => {
       const product = catalog.find((p) => p.id === i.id)!;
       return {
         name: product.name,
+        role: m.concept?.ingredients.find((entry) => entry.id === i.id)?.role,
         unit: product.unit,
         amount: i.amount,
         basis: product.basis,
@@ -270,28 +302,59 @@ export async function writeWeek(
     history: input.history?.map((m) => m.title),
   };
   let reason = "";
+  const drafts: Recipe[] = [];
+  let pending = meals;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await generate(
-        JSON.stringify({ ...request, previousError: reason }),
+        JSON.stringify({ ...request, weeklyRecipes: pending, previousError: reason }),
       );
       const output = JSON.parse(response);
-      if (!Array.isArray(output) || output.length !== meals.length) {
+      if (!Array.isArray(output) || output.length !== pending.length) {
         throw Error("Missing recipes");
+      }
+      const repairs: typeof meals = [];
+      for (const [i, recipe] of output.entries()) {
+        const requestMeal = pending[i]!;
+        if (!recipe || recipe.index !== requestMeal.index || "ingredients" in recipe) {
+          throw Error("Invalid recipe index or ingredients");
+        }
+        const selection = selections[recipe.index]!;
+        if (selection.concept) {
+          const instructions = Array.isArray(recipe.steps)
+            ? recipe.steps.map((step: { text: string }) => step.text).join(" ").toLowerCase()
+            : "";
+          const missing = requestMeal.ingredients.some((item) =>
+            ["main", "base"].includes(item.role ?? "") &&
+            !instructions.includes(item.name.toLowerCase())
+          );
+          if (
+            missing || !Array.isArray(recipe.equipment) ||
+            recipe.equipment.some((tool: string) => !selection.concept!.equipment.includes(tool))
+          ) {
+            repairs.push(requestMeal);
+            continue;
+          }
+        }
+        drafts[recipe.index] = recipe;
+      }
+      if (repairs.length) {
+        pending = repairs;
+        reason = "Include each main and base by name in the steps and use the selected equipment.";
+        continue;
       }
       let index = 0;
       const days = layout.map((day) =>
         day.map((meal) => {
-          const recipe = output[index];
-          if (!recipe || recipe.index !== index++ || "ingredients" in recipe) {
-            throw Error("Invalid recipe index or ingredients");
-          }
+          const recipe = drafts[index++]!;
           return {
             ...meal,
             title: recipe.title,
-            cuisine: recipe.cuisine,
-            method: recipe.method,
-            style: recipe.style,
+            cuisine: meal.concept?.cuisine ?? recipe.cuisine,
+            method: meal.concept?.method ?? recipe.method,
+            style: meal.concept?.style ?? recipe.style,
+            flavour: meal.concept?.flavour,
+            texture: meal.concept?.texture,
             equipment: recipe.equipment,
             steps: recipe.steps,
           };
@@ -314,4 +377,81 @@ export async function writeWeek(
     }
   }
   return { status: "failed" as const, reason };
+}
+export async function generateConceptWeek(
+  input: Omit<WeekInput, "days">,
+  generate: MealGenerator,
+  checkpoint: { previous?: unknown; save?: (value: unknown) => Promise<void> } = {},
+) {
+  const { profile, stock } = input;
+  const targets = nutritionTargets(profile);
+  const slots = (["breakfast", "lunch", "dinner", "snacks"] as const).filter((slot) =>
+    targets[slot].kcal > 0
+  );
+  const prompt = {
+    concepts: Array.from(
+      { length: 7 },
+      (_, day) => slots.map((meal, i) => ({ index: day * slots.length + i, meal })),
+    ).flat(),
+    targets,
+    preferences: profile.preferences,
+    taste: profile.taste,
+    equipment: profile.equipment,
+    minutes: profile.cookingMinutes,
+    budgetOre: Math.round(profile.budgetSek * 100) - input.spentOre,
+    priorities: planningPriorities(profile),
+    exclusions: profile.exclusions,
+    feedback: input.feedback,
+    history: input.history?.map((m) => ({ title: m.title, method: m.method, style: m.style })),
+    pantry: [...assumedPantry(profile, stock)],
+    ingredients: eligibleProducts(input).filter((i) => allowed(profile, i)).map((
+      { id, name, unit, basis, proteinGroup, per100, pack },
+    ) => ({
+      id,
+      name,
+      unit,
+      basis,
+      proteinGroup,
+      per100,
+      packSize: pack?.packSize,
+      packOre: pack && pricePacks(pack, 1, input.context)?.ore,
+    })),
+  };
+  try {
+    const output = checkpoint.previous ?? JSON.parse(await generate(JSON.stringify(prompt)));
+    if (!Array.isArray(output) || output.length !== prompt.concepts.length) {
+      throw Error("Missing concepts");
+    }
+    const layout = Array.from({ length: 7 }, (_, day) =>
+      slots.map((meal, i) => {
+        const index = day * slots.length + i;
+        const draft = output[index];
+        if (!draft || draft.index !== index || draft.meal !== meal) {
+          throw Error("Invalid concept slot");
+        }
+        const concept = fitConcept(input, draft);
+        return { meal, ingredients: concept.ingredients, concept };
+      }));
+    planWeek({
+      ...input,
+      days: layout.map((day) =>
+        day.map(({ concept }) => ({
+          ...concept,
+          title: concept.method,
+          steps: Array.from(
+            { length: 3 },
+            () => ({ text: concept.method, heat: "off", minutes: profile.cookingMinutes / 3 }),
+          ),
+        }))
+      ),
+    });
+    if (!checkpoint.previous) await checkpoint.save?.(output);
+    return await writeWeek(input, layout, generate);
+  } catch (error) {
+    if ((error as { status?: number }).status === 429) return { status: "deferred" as const };
+    return {
+      status: "failed" as const,
+      reason: error instanceof Error ? error.message : "Invalid concepts",
+    };
+  }
 }
