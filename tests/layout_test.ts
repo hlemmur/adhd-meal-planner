@@ -331,3 +331,57 @@ Deno.test("two targeted repair attempts keep a viable affordable week when repai
     !result.plan.exceptions.some((e) => e.criterion === "cart_target")
   ) throw Error("lost viable week");
 });
+
+Deno.test("an over-ceiling concept can be replaced without publishing a costly basket", async () => {
+  const entry = structuredClone(weeklyProfiles[0]!);
+  const base = entry.catalog[0]!;
+  entry.catalog.push({
+    ...base,
+    id: "special",
+    name: "Special",
+    pack: { ...base.pack!, regularOre: 50000, bundleOre: 50000 },
+  });
+  const drafts = (entry.days as Recipe[][]).flat().map((recipe, index) => ({
+    index,
+    meal: recipe.meal,
+    cuisine: recipe.cuisine,
+    method: "pan crisp",
+    style: "bowl",
+    flavour: "citrus",
+    texture: "crisp",
+    equipment: recipe.equipment,
+    ingredients: recipe.ingredients.map((item, i) => ({
+      ...item,
+      role: ["base", "main", "vegetable", "pantry"][i],
+    })),
+  }));
+  const costly = structuredClone(drafts);
+  costly[0]!.ingredients[0]!.id = "special";
+  let repairs = 0;
+  const result = await generateConceptWeek(entry, (prompt) => {
+    const data = JSON.parse(prompt);
+    if (data.repair) {
+      repairs++;
+      return Promise.resolve(JSON.stringify([drafts[0]]));
+    }
+    if (data.concepts) return Promise.resolve(JSON.stringify(costly));
+    return Promise.resolve(
+      JSON.stringify(
+        data.weeklyRecipes.map((item: { index: number; ingredients: { name: string }[] }) => ({
+          index: item.index,
+          title: "Dish " + item.index,
+          cuisine: "example",
+          equipment: ["stove"],
+          steps: [{ text: "Prep", heat: "off", minutes: 2 }, {
+            text: "Cook " + item.ingredients.map((i) => i.name).join(" "),
+            heat: "medium",
+            minutes: 10,
+          }, { text: "Serve", heat: "off", minutes: 1 }],
+        })),
+      ),
+    );
+  });
+  if (result.status !== "ready" || repairs !== 1 || result.plan.cartOre !== 34200) {
+    throw Error("failed hard budget repair");
+  }
+});

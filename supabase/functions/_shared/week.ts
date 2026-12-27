@@ -262,7 +262,7 @@ function rankWeek(profile: Profile, planCatalog: Product[], plan: ReturnType<typ
 export function chooseWeek(input: Omit<WeekInput, "days">, candidates: unknown[][]) {
   let best: ReturnType<typeof planWeek> | undefined;
   let ranking: number[] = [];
-  let reason = "No candidate week";
+  let failure = new Error("No candidate week");
   for (const days of candidates) {
     try {
       const plan = assessWeek({ ...input, days }, true);
@@ -273,10 +273,10 @@ export function chooseWeek(input: Omit<WeekInput, "days">, candidates: unknown[]
         ranking = score;
       }
     } catch (error) {
-      reason = error instanceof Error ? error.message : "Invalid week";
+      failure = error instanceof Error ? error : new Error("Invalid week");
     }
   }
-  if (!best) throw Error(reason);
+  if (!best) throw failure;
   return best;
 }
 function datePlus(date: string, days: number) {
@@ -552,7 +552,7 @@ function planPrefix({
   const cartOre = cart.reduce((sum, c) => sum + c.ore, 0);
   const budgetOre = Math.round(profile.budgetSek * 100);
   if (cartOre + spentOre > budgetOre) {
-    throw Error("Over budget. Change ingredients or increase the ceiling.");
+    throw new OverBudgetError(cart);
   }
   return {
     start,
@@ -571,6 +571,12 @@ function planPrefix({
     remainingOre: budgetOre - cartOre - spentOre,
     usesMargin: cartOre + spentOre > budgetOre * .8,
   };
+}
+
+export class OverBudgetError extends Error {
+  constructor(readonly cart: ReturnType<typeof priceBasket>) {
+    super("Over budget. Change ingredients or increase the ceiling.");
+  }
 }
 
 export function priceBasket(

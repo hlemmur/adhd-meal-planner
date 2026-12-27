@@ -13,6 +13,7 @@ import { nutritionTargets } from "./nutrition.ts";
 import {
   assumedPantry,
   chooseWeek,
+  OverBudgetError,
   planWeek,
   type Product,
   usableAmount,
@@ -447,16 +448,24 @@ export async function generateConceptWeek(
         }))
       );
     let layout = build(output);
-    let preferred = chooseWeek(input, [preview(layout)]);
-    const conflict = preferred.exceptions.find((e) =>
-      e.criterion === "nutrition" && e.tier === null
-    ) ??
-      preferred.exceptions.find((e) => e.criterion === "cart_target") ??
-      preferred.exceptions.find((e) => e.criterion === "nutrition" || e.criterion === "discovery");
+    let preferred: ReturnType<typeof chooseWeek> | undefined;
+    let overBudget: OverBudgetError | undefined;
+    try {
+      preferred = chooseWeek(input, [preview(layout)]);
+    } catch (error) {
+      if (!(error instanceof OverBudgetError)) throw error;
+      overBudget = error;
+    }
+    const conflict = overBudget
+      ? { criterion: "cart_target", reason: overBudget.message }
+      : preferred?.exceptions.find((e) => e.criterion === "nutrition" && e.tier === null) ??
+        preferred?.exceptions.find((e) => e.criterion === "cart_target") ??
+        preferred?.exceptions.find((e) =>
+          e.criterion === "nutrition" || e.criterion === "discovery"
+        );
     if (conflict && !checkpoint.previous) {
-      const highestCost = [...preferred.cart].sort((a, b) =>
-        b.ore - a.ore
-      )[0];
+      const cart = preferred?.cart ?? overBudget!.cart;
+      const highestCost = [...cart].sort((a, b) => b.ore - a.ore)[0];
       const index = Math.max(
         0,
         layout.flat().findIndex((m, i) =>
@@ -475,7 +484,7 @@ export async function generateConceptWeek(
                 criterion: conflict.criterion,
                 reason: conflict.reason,
                 selected: layout.flat()[index]?.concept,
-                cart: preferred.cart.map(({ id, amount, packs, ore }) => ({
+                cart: cart.map(({ id, amount, packs, ore }) => ({
                   id,
                   amount,
                   packs,
@@ -490,7 +499,7 @@ export async function generateConceptWeek(
           proposed[index] = replacements[0];
           const next = build(proposed);
           const selected = chooseWeek(input, [preview(layout), preview(next)]);
-          if (JSON.stringify(selected.meals) !== JSON.stringify(preferred.meals)) {
+          if (!preferred || JSON.stringify(selected.meals) !== JSON.stringify(preferred.meals)) {
             layout = next;
             preferred = selected;
             output[index] = replacements[0];
@@ -502,6 +511,7 @@ export async function generateConceptWeek(
         }
       }
     }
+    if (!preferred) throw overBudget;
     if (!checkpoint.previous) await checkpoint.save?.(output);
     return await writeWeek(input, layout, generate);
   } catch (error) {
