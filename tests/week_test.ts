@@ -224,7 +224,11 @@ Deno.test("prefer feasible lower-cost alternatives and reserve cooked leftovers 
     leftover: true,
     expires: "2026-01-11",
   }));
-  const best = chooseWeek({ ...input, stock: enough }, [days]);
+  const best = chooseWeek({
+    ...input,
+    catalog: catalog.map((p) => ({ ...p, basis: "cooked" as const })),
+    stock: enough,
+  }, [days]);
   if (best.cart.length || best.usesMargin) throw Error("unnecessary purchase");
   const cheaper = structuredClone(days);
   for (const meal of cheaper.flat()) for (const item of meal.ingredients) item.amount *= .9;
@@ -325,4 +329,109 @@ Deno.test("weekly totals use original targets and cart includes spending once", 
       report.weekly.fat.target !== 420 || report.weekly.carbs.target !== 1750
     ) throw Error("targets");
   }
+});
+
+Deno.test("Sunday allocations protect confirmed stock and match preparation state in expiry order", () => {
+  const lots = [
+    {
+      ...stock[0]!,
+      id: "early",
+      expires: "2026-01-05",
+      amount: 120,
+      reserved: 100,
+    },
+    { ...stock[0]!, id: "late", expires: "2026-01-07", amount: 100 },
+    {
+      ...stock[0]!,
+      id: "unknown",
+      amount: 100,
+      confidence: "estimated" as const,
+    },
+    {
+      ...stock[0]!,
+      id: "cooked",
+      amount: 300,
+      basis: "cooked" as const,
+      leftover: true,
+      expires: "2026-01-06",
+    },
+    { ...stock[0]!, id: "expired", amount: 300, expires: date },
+  ];
+  const plan = planWeek({
+    ...input,
+    stock: lots,
+    profile: { ...profile, budgetSek: 300 },
+  });
+  const used = plan.reservations.map((r) => [r.lot, r.amount]);
+  if (
+    JSON.stringify(used) !== '[["early",20],["late",100]]' ||
+    lots[0]!.amount !== 120
+  ) throw Error("Sunday stock");
+  if (plan.cart.find((c) => c.id === "food0")?.packs !== 2) {
+    throw Error("pack rounding");
+  }
+  const cooked = catalog.map((p) => p.id === "food0" ? { ...p, basis: "cooked" as const } : p);
+  const leftover = planWeek({
+    ...input,
+    catalog: cooked,
+    stock: lots,
+    profile: { ...profile, budgetSek: 300 },
+  });
+  if (
+    leftover.reservations.some((r) => r.lot !== "cooked") ||
+    !leftover.reservations.length
+  ) throw Error("cooked stock");
+});
+
+Deno.test("assumed pantry oil counts in nutrition and missing overrides restore full pack costs", () => {
+  const oil = { ...profile, pantry: { assumed: ["food0"], missing: [] } };
+  const assumed = planWeek({ ...input, stock: [], profile: oil });
+  if (
+    assumed.cart.some((line) => line.id === "food0") ||
+    assumed.evaluation.weekly.fat.actual !== 420
+  ) throw Error("oil");
+  const missing = planWeek({
+    ...input,
+    stock: [],
+    profile: { ...oil, pantry: { ...oil.pantry, missing: ["food0"] } },
+  });
+  if (
+    missing.cart.find((line) => line.id === "food0")?.packs !== 2 ||
+    missing.remainingOre !== 0
+  ) throw Error("missing");
+  const depleted = planWeek({
+    ...input,
+    profile: oil,
+    stock: [{ ...stock[0]!, amount: 0 }],
+  });
+  if (depleted.cartOre !== missing.cartOre) throw Error("depleted");
+  const partial = planWeek({
+    ...input,
+    profile: oil,
+    stock: [{ ...stock[0]!, amount: 600 }],
+  });
+  if (partial.cartOre !== 13000) throw Error("partial");
+  if (planWeek({ ...input, profile: oil, stock: [] }).cartOre !== 12000) {
+    throw Error("repeat");
+  }
+});
+
+Deno.test("unfinished Sunday meals reserve stock bought after the previous proposal", () => {
+  const sunday = [{
+    meal: "dinner",
+    ingredients: [{ id: "food0", amount: 150 }],
+  }];
+  const plan = planWeek({
+    ...input,
+    sunday,
+    profile: { ...profile, budgetSek: 300 },
+  });
+  if (
+    plan.reservations.reduce((n, r) => n + r.amount, 0) !== 450 ||
+    plan.cartOre !== 14000 ||
+    plan.remainingOre !== 15000 || stock[0]!.amount !== 600
+  ) throw Error("Sunday reserve");
+  const expired = { ...stock[0]!, id: "short", amount: 150, expires: date };
+  const covered = planWeek({ ...input, stock: [expired, ...stock], sunday });
+  if (covered.cartOre !== 13000) throw Error("Sunday expiry");
 });

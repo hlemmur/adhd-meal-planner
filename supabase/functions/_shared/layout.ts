@@ -7,7 +7,14 @@ import {
   signature,
 } from "./day.ts";
 import { nutritionTargets } from "./nutrition.ts";
-import { planWeek, type Product, type WeekInput } from "./week.ts";
+import {
+  assumedPantry,
+  planWeek,
+  type Product,
+  usableAmount,
+  weekForPurchase,
+  type WeekInput,
+} from "./week.ts";
 import { pricePacks } from "./bea.ts";
 import { type Macros, planningPriorities } from "./profile.ts";
 type Selection = Pick<Recipe, "meal" | "ingredients">;
@@ -83,18 +90,18 @@ export function buildLayout(
     slot,
   ) => targets[slot].kcal > 0);
   const costs = new Map<string, number>();
+  const assumed = assumedPantry(profile, stock);
+  const start = input.start ?? weekForPurchase(context.shoppingDate);
   const products = catalog.filter((i) => {
     if (!allowed(profile, i)) return false;
     const pack = i.pack;
     const price = pack && pricePacks(pack, pack.bundle, context);
-    const available = stock.some((s) =>
-      s.ingredient === i.id && s.confidence === "confirmed" && !s.unsafe &&
-      s.amount > 0
-    );
+    const available = assumed.has(i.id) ||
+      stock.some((s) => usableAmount(s, i, start));
     if (!price && !available) return false;
     costs.set(
       i.id,
-      price && pack ? price.ore / (pack.packSize * pack.bundle) : 0,
+      price && pack && !assumed.has(i.id) ? price.ore / (pack.packSize * pack.bundle) : 0,
     );
     return true;
   }).sort((a, b) => costs.get(a.id)! / a.per100.kcal - costs.get(b.id)! / b.per100.kcal).slice(
