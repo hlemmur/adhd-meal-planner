@@ -98,6 +98,15 @@ Copy `.catalog.json.example` to ignored `.catalog.json` and replace the syntheti
 rows with verified nutrition records and BEA pack prices. Run `npm run catalog:import`
 before the first Sunday proposal.
 
+The master catalog takes precedence over older week snapshots for new planning
+and receipt matching. Keep a stable ingredient ID across imports. Include
+verified allergens in `allergens` or `tags`. A nutrition record may omit its
+pack while the price is unknown. An exact `ean` can link it to a verified BEA
+pack later. Only confirmed usable stock can cover a need without a price.
+The service-role function `pending_ingredients` lists confirmed purchases still
+missing a matching catalog ID and unit. Review these privately before importing
+the updated catalog. Use the existing purchase ID to retain the stock history.
+
 Set `proteinGroup` per product to identify comparable sources of protein. Groups
 rotate by protein contribution across adjacent days. Set `rotateProtein` to false
 for supporting staples. The planner uses the supplied nutrition and pack evidence

@@ -5,14 +5,15 @@ import { generateWeek, weekForPurchase, type WeekInput } from "./week.ts";
 import type { Profile } from "./profile.ts";
 import { rpc } from "./rpc.ts";
 import type { State } from "./checklist.ts";
-import { currentPack, type Observation, type ShoppingContext, sundayOffers } from "./bea.ts";
+import { type Observation, type ShoppingContext, sundayOffers } from "./bea.ts";
+import { resolvePack } from "./catalog.ts";
 import { validateProfile } from "./profile.ts";
 export async function freshCatalog(
   chat: number,
   context: ShoppingContext,
   { database = rpc, fetchPage = fetch, clock = () => new Date().toISOString() } = {},
 ) {
-  const products = await database("latest_catalog", { p_chat: chat }) as
+  const products = await database("master_catalog", { p_chat: chat }) as
     | WeekInput["catalog"]
     | null;
   if (!products?.length) return { catalog: [], context };
@@ -24,10 +25,8 @@ export async function freshCatalog(
     | null;
   const catalog = products.map((item) => ({
     ...item,
-    pack: item.pack
-      ? currentPack(item.pack, offers, pricedAt, history ?? []) ??
-        { ...item.pack, regularOre: null, validTo: "", bundleOre: 0 }
-      : undefined,
+    pack: resolvePack(item, offers, pricedAt, history ?? []) ??
+      (item.pack && { ...item.pack, regularOre: null, validTo: "", bundleOre: 0 }),
   }));
   return { catalog, context: pricedAt };
 }

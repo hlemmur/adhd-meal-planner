@@ -120,7 +120,7 @@ Deno.test("Sunday pricing uses the same post-fetch clock for offer matching and 
   const promo = parseBea(html(offer), observedAt)[0]!;
   const staple = { ...promo, observedAt: now, validTo: "", bundle: 1, bundleOre: 4585 };
   const snapshot = await freshCatalog(101, { ...context, now: before }, {
-    database: (name) => Promise.resolve(name === "latest_catalog" ? [{ pack: staple }] : null),
+    database: (name) => Promise.resolve(name === "master_catalog" ? [{ pack: staple }] : null),
     fetchPage: () => {
       fetched = true;
       return Promise.resolve(new Response(html(offer)));
@@ -191,7 +191,7 @@ Deno.test("Sunday retries ICA and uses the highest same-pack regular evidence wi
   ];
   let attempts = 0;
   const snapshot = await freshCatalog(101, context, {
-    database: (name) => Promise.resolve(name === "latest_catalog" ? [{ pack }] : history),
+    database: (name) => Promise.resolve(name === "master_catalog" ? [{ pack }] : history),
     fetchPage: () => {
       attempts++;
       return Promise.resolve(new Response("", { status: 503 }));
@@ -273,7 +273,7 @@ Deno.test("an outage leaves a fully stocked week possible and preserves the pack
     opened: false,
     priority: 1,
   }));
-  const db = (name: string) => Promise.resolve(name === "latest_catalog" ? entry.catalog : []);
+  const db = (name: string) => Promise.resolve(name === "master_catalog" ? entry.catalog : []);
   const clock = () => "2026-12-27T10:00:00Z";
   const { catalog, context: pricedAt } = await freshCatalog(101, context, {
     database: db,

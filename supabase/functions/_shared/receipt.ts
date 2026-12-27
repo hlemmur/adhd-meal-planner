@@ -1,4 +1,5 @@
 import type { State } from "./checklist.ts";
+import { type CatalogIdentity, matchIngredient } from "./catalog.ts";
 export type ReceiptLine = {
   name: string;
   amount?: number;
@@ -41,7 +42,7 @@ export async function readReceipt(
 }
 export function typedReceipt(text: string, date: string): Receipt {
   const m = text.match(
-    /^bought (\d+(?:[.,]\d+)?) (g|ml) ([\p{L}\d -]+) (\d+(?:[.,]\d{1,2})?) SEK$/iu,
+    /^(?:I )?bought (\d+(?:[.,]\d+)?) (g|ml) (?:of )?([\p{L}\d -]+?) (?:for )?(\d+(?:[.,]\d{1,2})?) SEK$/iu,
   );
   if (!m) throw Error("Use bought 500 g rice 25 SEK");
   const ore = Math.round(Number(m[4]!.replace(",", ".")) * 100);
@@ -125,7 +126,7 @@ export async function purchaseReview(
   stage: (
     details: { key: string; date: string; lots: unknown[]; foodOre: number },
   ) => Promise<string>,
-  catalog = state?.catalog,
+  catalog: CatalogIdentity[] | undefined = state?.catalog,
 ): Promise<{ text: string; confirm?: string }> {
   const cart = state?.plan.cart.map((c) => ({ id: c.id, name: c.pack.name, ore: c.ore })) ?? [];
   let receipt: Receipt, review: ReturnType<typeof reviewReceipt>;
@@ -144,18 +145,17 @@ export async function purchaseReview(
     ) throw Error("Invalid date");
     for (const line of receipt.lines) {
       if (line.kind === "nonfood") continue;
-      const candidates = catalog?.filter((c) =>
-        c.name.toLowerCase() === line.name.toLowerCase() || c.id === line.ingredient
-      ) ?? [];
+      const candidates = matchIngredient(catalog ?? [], line.name, line.ingredient);
       if (candidates.length === 1 && candidates[0]!.unit === line.unit) {
         line.ingredient = candidates[0]!.id;
-      } else if (file || candidates.length) {
+      } else if (candidates.length) {
         line.ingredient = undefined;
+      } else {
+        // A confirmed purchase may precede verification. Never adopt an unknown model ID.
+        line.ingredient = line.name.trim().toLowerCase();
       }
       if (
-        line.kind === "planned" && !cart.some((c) =>
-          c.id === line.ingredient
-        )
+        line.kind === "planned" && !cart.some((c) => c.id === line.ingredient)
       ) {
         line.kind = "extra";
       }
