@@ -1,5 +1,6 @@
 import {
   allowed,
+  dishHistory,
   mainIngredient,
   mainProtein,
   type MealGenerator,
@@ -129,19 +130,22 @@ export function buildLayout(
   );
   const packSizes = new Map(products.map((p) => [p.id, p.pack?.packSize ?? 0]));
   const recent = new Set((input.history ?? []).map(signature));
+  const known = dishHistory(input.events ?? []);
   const select = (groupsAllowed?: Set<string>, portion = 1, variety = .25) => {
     const usage = new Map<string, number>();
     const amounts = new Map<string, number>();
     const used = new Set<string>();
     const days: Selection[][] = [];
     let last = "";
-    let previous = new Set<string>();
+    let previous = new Set(
+      (input.previousDay ?? []).map((m) => mainProtein(m, catalog)),
+    );
     for (let d = 0; d < 7; d++) {
       const today: Selection[] = [];
       const groups = new Set<string>();
       for (const options of choices) {
         const viable = options.filter((c) =>
-          c.main !== last && !used.has(c.key) &&
+          c.main !== last && !used.has(c.key) && !known.disliked.has(c.key) &&
           (!c.group || !previous.has(c.group) &&
               (!groupsAllowed || groupsAllowed.has(c.group)))
         );
@@ -162,6 +166,7 @@ export function buildLayout(
             return sum + Math.max(0, Math.ceil(next / (pack * 2)) - 1);
           }, 0);
           const penalty = (recent.has(candidate.key) ? 2 : 0) +
+            (known.repeatedSkips.has(candidate.key) ? 4 : 0) +
             (items.some((item) => lightSides.has(item.id)) ? 0 : 20);
           const score = candidate.cost * (1 + penalty + repeats * variety);
           if (score < lowest) {
@@ -285,6 +290,8 @@ export async function writeWeek(
             ...meal,
             title: recipe.title,
             cuisine: recipe.cuisine,
+            method: recipe.method,
+            style: recipe.style,
             equipment: recipe.equipment,
             steps: recipe.steps,
           };

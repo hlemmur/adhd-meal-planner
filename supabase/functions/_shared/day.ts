@@ -14,6 +14,8 @@ export type Ingredient = NutritionRecord & {
 };
 export type Recipe = {
   meal: string;
+  method?: string;
+  style?: string;
   title: string;
   cuisine: string;
   ingredients: { id: string; amount: number }[];
@@ -79,6 +81,8 @@ export function evaluateDay(
     const r = input.find((x: Recipe) => x?.meal === meal) as Recipe;
     if (
       !r || !present(r.title) || !present(r.cuisine) ||
+      r.method !== undefined && !present(r.method) ||
+      r.style !== undefined && !present(r.style) ||
       !Array.isArray(r.ingredients) ||
       !r.ingredients.length ||
       !Array.isArray(r.equipment) || r.equipment.some((x) => !profile.equipment.includes(x)) ||
@@ -124,6 +128,8 @@ export function evaluateDay(
       meal,
       title: r.title,
       cuisine: r.cuisine,
+      method: r.method,
+      style: r.style,
       equipment: r.equipment,
       ingredients: r.ingredients.map(({ id, amount }) => ({ id, amount })),
       steps: r.steps.map(({ text, heat, minutes }) => ({
@@ -155,10 +161,52 @@ export type MealGenerator = (prompt: string) => Promise<string>;
 export function signature(meal: Pick<Recipe, "ingredients">) {
   return JSON.stringify(meal.ingredients.map((i) => i.id).sort());
 }
+export function dishIdentity(
+  meal: Pick<Recipe, "ingredients" | "method" | "style">,
+) {
+  const largest = Math.max(...meal.ingredients.map((i) => i.amount));
+  const main = meal.ingredients.filter((i) => i.amount >= largest * .05).map(
+    (i) => i.id,
+  ).sort();
+  const method = meal.method?.trim().toLowerCase();
+  const style = meal.style?.trim().toLowerCase();
+  return JSON.stringify(
+    method || style ? [main, method ?? "", style ?? ""] : main,
+  );
+}
 export function mainIngredient(meal: Pick<Recipe, "ingredients">) {
   return meal.ingredients.reduce((a, b) => a.amount >= b.amount ? a : b).id;
 }
-export function mainProtein(meal: Pick<Recipe, "ingredients">, catalog: Ingredient[]) {
+export type MealEvent = {
+  date: string;
+  slot: string;
+  recipe: Recipe;
+  status: string;
+  disliked?: boolean;
+};
+export function dishHistory(events: MealEvent[], history: Recipe[] = []) {
+  const familiar = new Set(history.map(dishIdentity));
+  const disliked = new Set<string>();
+  const skips = new Map<string, Set<string>>();
+  for (const event of events) {
+    const key = dishIdentity(event.recipe);
+    if (event.status === "done" || event.status === "eaten") familiar.add(key);
+    if (event.disliked) disliked.add(key);
+    if (event.status === "skip") {
+      const slots = skips.get(key) ?? new Set<string>();
+      slots.add(event.date + ":" + event.slot);
+      skips.set(key, slots);
+    }
+  }
+  const repeatedSkips = new Set(
+    [...skips].filter(([, slots]) => slots.size >= 3).map(([key]) => key),
+  );
+  return { familiar, disliked, repeatedSkips };
+}
+export function mainProtein(
+  meal: Pick<Recipe, "ingredients">,
+  catalog: Ingredient[],
+) {
   // Rank by protein contributed, independent of the product's name or unit.
   const contributions = new Map<string, number>();
   for (const entry of meal.ingredients) {
@@ -210,6 +258,7 @@ export type DayConstraints = {
   used: string[];
   previousProteins: string[];
   previousMain: string;
+  reviewReuse?: (meal: Meal, group: string) => void;
   week?: unknown;
   check?: (meals: Meal[]) => void;
 };
@@ -217,14 +266,17 @@ export function checkVariety(meals: Meal[], catalog: Ingredient[], limits: DayCo
   let last = limits.previousMain;
   const seen = new Set(limits.used);
   for (const meal of meals) {
-    const key = signature(meal);
+    const key = dishIdentity(meal);
     if (seen.has(key)) throw Error("Repeated dish");
     seen.add(key);
     const main = mainIngredient(meal);
     if (main === last) throw Error("Repeated main ingredient");
     last = main;
     const group = mainProtein(meal, catalog);
-    if (group && limits.previousProteins.includes(group)) throw Error("Repeated protein");
+    if (group && limits.previousProteins.includes(group)) {
+      if (!limits.reviewReuse) throw Error("Repeated protein");
+      limits.reviewReuse(meal, group);
+    }
   }
 }
 export async function generateDay(

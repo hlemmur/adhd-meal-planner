@@ -3,12 +3,14 @@ import {
   checkedDay,
   checkVariety,
   type DayConstraints,
+  dishHistory,
+  dishIdentity,
   type Ingredient,
   mainIngredient,
   mainProtein,
   type Meal,
+  type MealEvent,
   type Recipe,
-  signature,
   validateDay,
 } from "./day.ts";
 import { type Observation, pricePacks, type ShoppingContext } from "./bea.ts";
@@ -64,6 +66,9 @@ export type WeekInput = {
   context: ShoppingContext;
   spentOre: number;
   history?: Meal[];
+  events?: MealEvent[];
+  previousDay?: Recipe[];
+  proteinAlternatives?: { date: string; meal: string; alternative: Recipe }[];
   feedback?: { title: string; comment: string | null; liked: boolean }[];
   completed?: { date: string; meal: string }[];
   start?: string;
@@ -98,7 +103,7 @@ export async function generateWeek(
           reason: error instanceof Error ? error.message : "Invalid week",
         };
       }
-      const limits = rotation(prefix.meals, input.catalog);
+      const limits = rotation(prefix.meals, input.catalog, input.previousDay);
       const week = {
         previousMeals: [...history, ...prefix.meals.flat()].map((
           { title, ingredients, cuisine },
@@ -176,7 +181,10 @@ export async function generateWeek(
     try {
       const plan = planWeek({ ...input, days });
       candidates.push(days);
-      if (!plan.usesMargin && !plan.recentRepeats && !plan.varietyLimited) {
+      if (
+        !plan.usesMargin && !plan.recentRepeats && !plan.varietyLimited &&
+        !plan.discovery.repeatedSkips
+      ) {
         return { status: "ready" as const, plan };
       }
       reason = plan.usesMargin
@@ -197,12 +205,19 @@ export function chooseWeek(input: Omit<WeekInput, "days">, candidates: unknown[]
       const plan = planWeek({ ...input, days });
       if (
         !best || Number(best.usesMargin) - Number(plan.usesMargin) > 0 ||
-        best.usesMargin === plan.usesMargin && (plan.recentRepeats < best.recentRepeats ||
-            plan.recentRepeats === best.recentRepeats &&
-              (Number(plan.varietyLimited) < Number(best.varietyLimited) ||
-                plan.varietyLimited === best.varietyLimited && plan.cartOre < best.cartOre))
+        best.usesMargin === plan.usesMargin &&
+          (plan.discovery.repeatedSkips < best.discovery.repeatedSkips ||
+            plan.discovery.repeatedSkips === best.discovery.repeatedSkips &&
+              (plan.recentRepeats < best.recentRepeats ||
+                plan.recentRepeats === best.recentRepeats &&
+                  (Number(plan.varietyLimited) < Number(best.varietyLimited) ||
+                    plan.varietyLimited === best.varietyLimited &&
+                      plan.cartOre < best.cartOre)))
       ) best = plan;
-      if (!best.usesMargin && !best.recentRepeats && !best.varietyLimited) return best;
+      if (
+        !best.usesMargin && !best.recentRepeats && !best.varietyLimited &&
+        !best.discovery.repeatedSkips
+      ) return best;
     } catch (error) {
       reason = error instanceof Error ? error.message : "Invalid week";
     }
@@ -222,20 +237,62 @@ export function weekForPurchase(date: string) {
   const day = new Date(date + "T00:00:00Z").getUTCDay();
   return datePlus(date, day === 0 ? 1 : 1 - day);
 }
-function rotation(days: Meal[][], catalog: Product[]): DayConstraints {
-  const previous = days.at(-1) ?? [];
+function rotation(
+  days: Meal[][],
+  catalog: Product[],
+  previousDay: Recipe[] = [],
+): DayConstraints {
+  const previous = days.at(-1) ?? previousDay;
   const last = previous.at(-1);
   return {
-    used: days.flat().map(signature),
+    used: [...previousDay, ...days.flat()].map(dishIdentity),
     previousMain: last ? mainIngredient(last) : "",
     previousProteins: [
-      ...new Set(previous.map((m) => mainProtein(m, catalog)).filter((g): g is string => !!g)),
+      ...new Set(
+        previous.map((m) => mainProtein(m, catalog)).filter((g): g is string => !!g),
+      ),
     ],
   };
 }
 export function planWeek(input: WeekInput) {
   if (input.days.length !== 7) throw Error("Invalid week or spending");
   const plan = planPrefix(input);
+  const proteinExceptions = plan.reuse.map(({ date, meal, group, index }) => {
+    const options = input.proteinAlternatives?.filter((a) => a.date === date && a.meal === meal) ??
+      [];
+    const saved = (reservations: typeof plan.reservations) =>
+      reservations.reduce((total, r) => {
+        const lot = input.stock.find((s) => s.id === r.lot);
+        return total +
+          (lot?.opened && lot.unit === "g" && lot.expires === date &&
+              input.catalog.some((p) => p.id === lot.ingredient && p.proteinGroup === group)
+            ? r.amount
+            : 0);
+      }, 0);
+    const comparisons = options.map(({ alternative }) => {
+      if (alternative.meal !== meal) throw Error("Repeated protein");
+      const days = plan.meals.map((day, i) =>
+        i === index ? day.map((m) => m.meal === meal ? alternative : m) : day
+      );
+      try {
+        return saved(
+          planPrefix({ ...input, days, proteinAlternatives: [] }).reservations,
+        );
+      } catch {
+        throw Error("Repeated protein: no valid alternative");
+      }
+    });
+    if (!comparisons.length) throw Error("Repeated protein");
+    const usableGramsSaved = saved(plan.reservations) - Math.max(...comparisons);
+    if (usableGramsSaved <= 0) throw Error("Repeated protein");
+    return {
+      date,
+      meal,
+      group,
+      usableGramsSaved,
+      reason: "Opened lot expires on " + date,
+    };
+  });
   const days = plan.reports;
   const totals = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
   for (const { daily } of days) {
@@ -252,8 +309,8 @@ export function planWeek(input: WeekInput) {
     Math.round(input.profile.budgetSek * 100) * .8,
     true,
   );
-  const { reports: _, available: __, ...result } = plan;
-  return { ...result, evaluation: { days, weekly, cart } };
+  const { reports: _, available: __, reuse: ___, ...result } = plan;
+  return { ...result, proteinExceptions, evaluation: { days, weekly, cart } };
 }
 function planPrefix({
   profile,
@@ -264,6 +321,9 @@ function planPrefix({
   context,
   spentOre,
   history = [],
+  events = [],
+  previousDay = [],
+  proteinAlternatives = [],
   completed = [],
   start: weekStart,
 }: WeekInput) {
@@ -273,10 +333,34 @@ function planPrefix({
   const start = weekStart ?? weekForPurchase(context.shoppingDate);
   const checked = days.map((day) => checkedDay(day, profile, catalog));
   const meals = checked.map((day) => day.recipes);
+  const reuse: { date: string; meal: string; group: string; index: number }[] = [];
   for (const [index, day] of meals.entries()) {
-    checkVariety(day, catalog, rotation(meals.slice(0, index), catalog));
+    const limits = rotation(meals.slice(0, index), catalog, previousDay);
+    if (proteinAlternatives.length) {
+      limits.reviewReuse = (meal, group) => {
+        reuse.push({
+          date: datePlus(start, index),
+          meal: meal.meal,
+          group,
+          index,
+        });
+      };
+    }
+    checkVariety(day, catalog, limits);
   }
-  const recent = new Set(history.map(signature));
+  if (reuse.length > 1) throw Error("Repeated protein");
+  const recent = new Set(history.map(dishIdentity));
+  const known = dishHistory(events, history);
+  const identities = meals.flat().map(dishIdentity);
+  if (identities.some((id) => known.disliked.has(id))) {
+    throw Error("Disliked dish");
+  }
+  const familiar = identities.filter((id) => known.familiar.has(id)).length;
+  const discovery = {
+    familiar,
+    new: identities.length - familiar,
+    repeatedSkips: identities.filter((id) => known.repeatedSkips.has(id)).length,
+  };
   if (new Set(stock.map((s) => s.id)).size !== stock.length) {
     throw Error("Duplicate stock lot");
   }
@@ -357,7 +441,9 @@ function planPrefix({
   }
   return {
     start,
-    recentRepeats: meals.flat().filter((m) => recent.has(signature(m))).length,
+    discovery,
+    reuse,
+    recentRepeats: meals.flat().filter((m) => recent.has(dishIdentity(m))).length,
     varietyLimited: new Set(meals.flat().map((m) => m.cuisine.trim().toLowerCase())).size < 4,
     meals,
     reports: checked.map(({ daily, meals }) => ({ daily, meals })),
