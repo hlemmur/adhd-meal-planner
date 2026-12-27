@@ -1,8 +1,32 @@
 import { operationalLog, retentionCutoff } from "../supabase/functions/_shared/ops.ts";
 import { validateConfiguration } from "../supabase/functions/_shared/config.ts";
-import { writeBackup } from "../scripts/backup.ts";
+import { backupCommand, writeBackup } from "../scripts/backup.ts";
 
 const allowedImport = /^(?:\.|\/|npm:|jsr:|node:|https?:)/;
+
+Deno.test("scheduled exports target the linked database and keep credentials out of arguments", () => {
+  const url =
+    "postgresql://postgres.test-ref:synthetic%21@region.pooler.supabase.com:5432/postgres";
+  const command = backupCommand(url, "test-ref");
+  if (command.args.join(" ").includes("synthetic") || command.password !== "synthetic!") {
+    throw Error("unsafe credential handling");
+  }
+  if (
+    !command.args.includes("region.pooler.supabase.com") ||
+    !command.args.includes("postgres.test-ref")
+  ) {
+    throw Error("wrong database");
+  }
+  for (const invalid of [url.replace("test-ref", "other"), url.replace("5432", "6543")]) {
+    let failed = false;
+    try {
+      backupCommand(invalid, "test-ref");
+    } catch {
+      failed = true;
+    }
+    if (!failed) throw Error("accepted unexpected database");
+  }
+});
 
 Deno.test("private exports restrict access and never overwrite an existing dump", async () => {
   const root = "tests/.backup-test";

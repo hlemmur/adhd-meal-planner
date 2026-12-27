@@ -35,9 +35,12 @@ Pending requests, unfinished deliveries and meal history survive cleanup.
 ## Private exports and recovery
 
 Schedule `npm run backup` daily from the repository root on the operator's
-computer with the local `.env` and PostgreSQL client available. Keep the
+computer with the local `.env`, linked project and PostgreSQL client available.
+Alternatively run `npm run backup -- --docker` with Docker running and the
+local Supabase PostgreSQL 17 image available. The job checks the project
+reference and exports the public application and queue schemas. Keep the
 directory private and encrypted. Verify the newest export before rotating
-older copies. The export can include database secrets and personal data.
+older copies. The export can include personal data and private queue payloads.
 
 For a restore drill, use a throwaway PostgreSQL instance with networking
 disabled. Load the matching application schema, then load the dump's
