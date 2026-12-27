@@ -1,4 +1,4 @@
-import { buildLayout, writeWeek } from "./layout.ts";
+import { generateConceptWeek } from "./layout.ts";
 import { planDay } from "./day-store.ts";
 import type { MealGenerator } from "./day.ts";
 import { generateWeek, weekForPurchase, type WeekInput } from "./week.ts";
@@ -47,10 +47,14 @@ export async function planFromInventory(
     sunday: snapshot.sunday,
     spentOre: snapshot.spentOre,
   };
-  const layout = buildLayout(planning);
-  const result = layout
-    ? await writeWeek(planning, layout, generate)
-    : await planStoredWeek(chat, run + ":" + snapshot.revision, planning, generate);
+  const progressKey = { p_chat: chat, p_run: run + ":concepts:" + snapshot.revision };
+  const progress = await rpc("load_day", progressKey);
+  const result = await generateConceptWeek(planning, generate, {
+    previous: progress?.recipe,
+    save: async (recipe) => {
+      await rpc("save_day", { ...progressKey, p_revision: 0, p_state: { recipe } });
+    },
+  });
   if ((await rpc("week_stock", key)).revision !== snapshot.revision) {
     throw Error("Inventory changed. Replan with the latest stock.");
   }

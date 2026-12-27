@@ -1,42 +1,67 @@
 import { boundReached, liveDay } from "../scripts/eval-helpers.ts";
-import { generateDay } from "../supabase/functions/_shared/day.ts";
+import { generateDay, type Recipe } from "../supabase/functions/_shared/day.ts";
 import { runLiveEval } from "../scripts/eval-live.ts";
-import { dayCases } from "../evals/cases.ts";
+import { dayCases, weeklyProfiles } from "../evals/cases.ts";
 import { summarize } from "../evals/score.ts";
 function mockModel() {
   let calls = 0;
   const model = (prompt: string) => {
     const data = JSON.parse(prompt);
     calls++;
+    if (data.concepts) {
+      const fixture = weeklyProfiles[Math.floor((calls - 4) / 4)]!;
+      return Promise.resolve(
+        JSON.stringify(
+          (fixture.days as Recipe[][]).flat().map((recipe, index) => ({
+            index,
+            meal: recipe.meal,
+            cuisine: recipe.cuisine,
+            method: "pan crisp",
+            style: "bowl",
+            flavour: "citrus",
+            texture: "crisp",
+            equipment: recipe.equipment,
+            ingredients: recipe.ingredients.map((item, i) => ({
+              ...item,
+              role: ["base", "main", "vegetable", "pantry"][i],
+            })),
+          })),
+        ),
+      );
+    }
     if (!data.weeklyRecipes) return Promise.resolve(JSON.stringify(dayCases[0]!.output));
     return Promise.resolve(
-      JSON.stringify(data.weeklyRecipes.map(({ index }: { index: number }) => ({
-        index,
-        title: "Dish " + index,
-        cuisine: "style" + index % 4,
-        equipment: [],
-        steps: [{ text: "Prep", minutes: 1, heat: "off" }, {
-          text: "Cook",
-          minutes: 1,
-          heat: "low",
-        }, { text: "Serve", minutes: 1, heat: "off" }],
-      }))),
+      JSON.stringify(
+        data.weeklyRecipes.map((
+          { index, ingredients }: { index: number; ingredients: { name: string }[] },
+        ) => ({
+          index,
+          title: "Dish " + index,
+          cuisine: "style" + index % 4,
+          equipment: [],
+          steps: [{ text: "Prep", minutes: 1, heat: "off" }, {
+            text: "Cook " + ingredients.map((item) => item.name).join(" "),
+            minutes: 1,
+            heat: "low",
+          }, { text: "Serve", minutes: 1, heat: "off" }],
+        })),
+      ),
     );
   };
   return { model, count: () => calls };
 }
 Deno.test("bounded runs resume at the next unfinished case without replaying successful model calls", async () => {
   const { model, count } = mockModel();
-  const first = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "8" }, model);
-  if (count() !== 8 || !first.pending || first.weeks.filter((c) => c.published).length !== 5) {
+  const first = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "14" }, model);
+  if (count() !== 14 || !first.pending || first.weeks.filter((c) => c.published).length !== 5) {
     throw Error("partial run");
   }
   const resumed = await runLiveEval(
-    { EVAL_MAX_MODEL_CALLS: "8" },
+    { EVAL_MAX_MODEL_CALLS: "14" },
     model,
     JSON.parse(JSON.stringify(first)),
   );
-  if (count() !== 13 || resumed.pending || resumed.weeks.filter((c) => c.published).length !== 10) {
+  if (count() !== 23 || resumed.pending || resumed.weeks.filter((c) => c.published).length !== 10) {
     throw Error("replayed partial week");
   }
 });
@@ -52,8 +77,8 @@ Deno.test("quota exhaustion stops the batch immediately and preserves the partia
 });
 Deno.test("full runner uses ten independent weekly runs and rejects incomplete or deferred evidence", async () => {
   const { model, count } = mockModel();
-  const result = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "13" }, model);
-  if (count() !== 13 || result.weeks.filter((c) => c.published).length !== 10) {
+  const result = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "23" }, model);
+  if (count() !== 23 || result.weeks.filter((c) => c.published).length !== 10) {
     throw Error("coverage");
   }
   const rating = { clarity: 4, appeal: 4, variety: 4, effort: 4 };

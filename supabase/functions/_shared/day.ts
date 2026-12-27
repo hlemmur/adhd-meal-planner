@@ -16,6 +16,8 @@ export type Recipe = {
   meal: string;
   method?: string;
   style?: string;
+  flavour?: string;
+  texture?: string;
   title: string;
   cuisine: string;
   ingredients: { id: string; amount: number }[];
@@ -23,6 +25,16 @@ export type Recipe = {
   steps: { text: string; minutes: number; heat: string }[];
 };
 export type Meal = Recipe & { nutrition: Macros; minutes: number };
+export type Concept = {
+  meal: string;
+  method: string;
+  style: string;
+  cuisine: string;
+  flavour: string;
+  texture: string;
+  equipment: string[];
+  ingredients: { id: string; amount: number; role: string }[];
+};
 const keys = ["kcal", "protein", "fat", "carbs"] as const;
 function check(report: ReturnType<typeof nutritionDeviations>, meal: string) {
   for (const k of keys) {
@@ -130,6 +142,8 @@ export function evaluateDay(
       cuisine: r.cuisine,
       method: r.method,
       style: r.style,
+      flavour: r.flavour,
+      texture: r.texture,
       equipment: r.equipment,
       ingredients: r.ingredients.map(({ id, amount }) => ({ id, amount })),
       steps: r.steps.map(({ text, heat, minutes }) => ({
@@ -216,6 +230,59 @@ export function mainProtein(
     contributions.set(food.proteinGroup, (contributions.get(food.proteinGroup) ?? 0) + value);
   }
   return [...contributions].sort((a, b) => b[1] - a[1]).find(([, amount]) => amount > 0)?.[0];
+}
+export function fitConceptPortions(concept: Concept, profile: Profile, catalog: Ingredient[]) {
+  const targets = nutritionTargets(profile);
+  const target = targets[concept.meal as keyof typeof targets];
+  if (
+    !target?.kcal || concept.meal === "daily" ||
+    ![concept.method, concept.style, concept.cuisine, concept.flavour, concept.texture].every(
+      present,
+    ) ||
+    !Array.isArray(concept.equipment) ||
+    concept.equipment.some((x) => !profile.equipment.includes(x)) ||
+    !Array.isArray(concept.ingredients) || !concept.ingredients.length ||
+    concept.ingredients.length > 16
+  ) throw Error("Invalid dish concept");
+  const seen = new Set<string>();
+  const items = concept.ingredients.map((entry) => {
+    const food = catalog.find((i) => i.id === entry?.id);
+    if (
+      !food || !allowed(profile, food) || seen.has(entry.id) ||
+      !Number.isFinite(entry.amount) || entry.amount <= 0 ||
+      !["main", "base", "vegetable", "accent", "sauce", "pantry"].includes(entry.role)
+    ) {
+      throw Error("Unresolved concept ingredient");
+    }
+    seen.add(entry.id);
+    const fixed = ["accent", "sauce", "pantry"].includes(entry.role);
+    if (fixed && entry.amount > (entry.role === "sauce" ? 100 : 30)) {
+      throw Error("Excessive accent");
+    }
+    return { ...entry, fixed, weights: keys.map((k) => food.per100[k] / (100 * target[k])) };
+  });
+  if (!items.some((i) => i.role === "main")) throw Error("Missing main component");
+  const errors = keys.map((_, k) => items.reduce((sum, i) => sum + i.weights[k]! * i.amount, -1));
+  for (let pass = 0; pass < 40; pass++) {
+    if (errors.every((error) => Math.abs(error) <= .05)) break;
+    for (const item of items) {
+      if (item.fixed) continue;
+      const norm = item.weights.reduce((sum, w) => sum + w * w, 0);
+      if (!norm) continue;
+      const delta = item.weights.reduce((sum, w, k) => sum + w * errors[k]!, 0) / norm;
+      const next = Math.max(10, Math.min(600, item.amount - delta));
+      for (const [k, w] of item.weights.entries()) errors[k]! += w * (next - item.amount);
+      item.amount = next;
+    }
+  }
+  return {
+    ...concept,
+    ingredients: items.map(({ id, amount, role, fixed }) => ({
+      id,
+      role,
+      amount: fixed ? amount : Math.round(amount * 10) / 10,
+    })),
+  };
 }
 function fitPortions(input: unknown, profile: Profile, catalog: Ingredient[]) {
   if (!Array.isArray(input)) throw Error("Missing meals");
