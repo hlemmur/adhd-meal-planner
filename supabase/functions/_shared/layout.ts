@@ -440,6 +440,8 @@ export async function generateConceptWeek(
       (_, day) => slots.map((meal, i) => ({ index: day * slots.length + i, day: day + 1, meal })),
     ).flat(),
     targets,
+    ingredientGuidance:
+      "Vary the number of ingredients by dish. Include seasonings, aromatics, sauces or contrasting toppings when they improve the dish. Use only eligible ingredients and measure each one. Avoid padding the list.",
     preferences: profile.preferences,
     taste: profile.taste,
     equipment: profile.equipment,
