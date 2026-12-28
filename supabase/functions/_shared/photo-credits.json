@@ -1,0 +1,68 @@
+{
+  "oats": {
+    "file": "oats.jpg",
+    "author": "Renee Comet",
+    "license": "Public domain",
+    "source": "https://commons.wikimedia.org/wiki/File:Oatmeal_%281%29.jpg"
+  },
+  "potato-tomato": {
+    "file": "potato-tomato.jpg",
+    "author": "Benoit5656",
+    "license": "Public domain",
+    "source": "https://commons.wikimedia.org/wiki/File:Gratin-Dauphinois.jpg"
+  },
+  "pasta-tomato": {
+    "file": "pasta-tomato.jpg",
+    "author": "Dr.Conati",
+    "license": "Public domain",
+    "source": "https://commons.wikimedia.org/wiki/File:Spaghettata.JPG"
+  },
+  "rice-tofu": {
+    "file": "rice-tofu.jpg",
+    "author": "o.tacke",
+    "license": "CC0 1.0",
+    "source": "https://www.flickr.com/photos/89882948@N05/51588410868"
+  },
+  "rice-fish": {
+    "file": "rice-fish.jpg",
+    "author": "}{enry",
+    "license": "CC BY 2.0",
+    "source": "https://www.flickr.com/photos/7891030@N08/16352504634"
+  },
+  "potato-fish": {
+    "file": "potato-fish.jpg",
+    "author": "Rawpixel",
+    "license": "CC0 1.0",
+    "source": "https://www.rawpixel.com/image/5918613/image-public-domain-plant-glass"
+  },
+  "pasta-beans": {
+    "file": "pasta-beans.jpg",
+    "author": "Spinoziano",
+    "license": "CC BY-SA 4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Pasta_e_fagioli_cannellini.jpg"
+  },
+  "rice-chickpeas": {
+    "file": "rice-chickpeas.jpg",
+    "author": "Simon Law",
+    "license": "CC BY-SA 2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Chana_masala.jpg"
+  },
+  "rice-vegetables": {
+    "file": "rice-vegetables.jpg",
+    "author": "Urniel",
+    "license": "CC BY-SA 4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Fried_rice_schezwan_style.jpg"
+  },
+  "potato-baked": {
+    "file": "potato-baked.jpg",
+    "author": "Vegan Feast Catering",
+    "license": "CC BY 2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Baked_Potato_%283662019664%29.jpg"
+  },
+  "couscous": {
+    "file": "couscous.jpg",
+    "author": "Lmmima",
+    "license": "CC BY-SA 4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Moroccan_cuscus%2C_from_Casablanca%2C_September_2018.jpg"
+  }
+}

@@ -1,6 +1,7 @@
 import type { planWeek } from "./week.ts";
 import type { CatalogIdentity } from "./catalog.ts";
 import { type DisplayRecipe, recipeText, recipeTitle } from "./recipe.ts";
+import { type ReferencePhoto, referencePhoto } from "./recipe-photo.ts";
 type Plan = ReturnType<typeof planWeek>;
 type Line = Pick<Plan["cart"][number], "id" | "ore" | "packs" | "estimated" | "stock"> & {
   bundles?: number;
@@ -21,6 +22,7 @@ export type State = {
 };
 type Button = { text: string; callback_data: string };
 export type Message = {
+  reference?: ReferencePhoto;
   text?: string;
   photo?: string;
   parse_mode?: "HTML";
@@ -101,6 +103,7 @@ export function render(
     for (const [index, m] of (plan.meals[day] ?? []).entries()) {
       if (slot && slot !== m.meal) continue;
       if (m.photo) result.push({ photo: m.photo });
+      const start = result.length;
       result.push(
         ...split(
           recipeText(m, catalog),
@@ -121,6 +124,7 @@ export function render(
           },
         ),
       );
+      if (!m.photo) result[start]!.reference = referencePhoto(m, catalog);
     }
   }
   if (view === "shopping" || view === "proposal") {
