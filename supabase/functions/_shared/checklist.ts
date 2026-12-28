@@ -16,6 +16,8 @@ export type State = {
     cart: Line[];
     meals: Recipe[][];
     varietyLimited?: boolean;
+    discovery?: { new: number };
+    exceptions?: Plan["exceptions"];
   };
 };
 type Button = { text: string; callback_data: string };
@@ -71,14 +73,22 @@ export function render(
     }];
   }
   if (view === "proposal" || view === "week") {
+    const discovery = plan.discovery ? " · " + plan.discovery.new + " new recipes" : "";
+    const notes = (plan.exceptions ?? []).filter((e) => e.criterion !== "cart_target")
+      .sort((a, b) => (b.tier ?? 4) - (a.tier ?? 4));
+    const reasons = [...new Set(notes.map((note) => note.reason))].slice(0, 3);
     const summary = plan.meals.map((meals, i) =>
       ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i] + " · " +
       meals.map((m) => m.title).join(" / ")
     ).join("\n");
     result.push(
       ...split(
-        "Week of " + plan.start + "\n" + summary +
-          (plan.varietyLimited ? "\nLimited cuisine variety." : ""),
+        "Week of " + plan.start + discovery + "\n" + summary +
+          (reasons.length
+            ? "\n\n" + reasons.join("\n")
+            : plan.varietyLimited
+            ? "\nLimited cuisine variety."
+            : ""),
         view === "proposal"
           ? buttons(button("Use this week", "accept"), button("Change a meal", "change"))
           : undefined,
@@ -138,7 +148,10 @@ function shoppingList(plan: State["plan"]): Message[] {
     : "<b>Planned " + money(plan.cartOre) + "</b> · " + money(plan.remainingOre) + " left" +
       (plan.spentOre ? "\nAlready spent " + money(plan.spentOre) : "") +
       "\n" + "■".repeat(filled) + "□".repeat(10) + "  " + money(budget) + " limit" +
-      (plan.usesMargin ? " · Using buffer" : "");
+      (plan.usesMargin
+        ? "\nUsing " + money(Math.round(plan.cartOre + plan.spentOre - budget * .8)) +
+          " of the reserve"
+        : "");
   const unknown = plan.cart.filter((c) => c.stock === "unknown").length;
   const header = "<b>Shopping list · " + escape(plan.start) + "</b>\n" + summary +
     (unknown ? "\nStock unknown for " + unknown + " of " + plan.cart.length + " items." : "");

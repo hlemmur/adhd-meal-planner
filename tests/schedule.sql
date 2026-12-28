@@ -7,6 +7,8 @@ declare
   job jsonb;
   target text;
   sent int:=0;
+  version bigint;
+  next_monday date:=date_trunc('week',now() at time zone 'Europe/Stockholm')::date+7;
   review jsonb;
   lot jsonb:='{"id":"milk","ingredient":"milk","amount":500,"unit":"ml","location":"fridge","confidence":"estimated","opened":true,"priority":1}';
 begin
@@ -23,7 +25,13 @@ begin
     target:=job->>'event';
     if target='sunday' and job->>'start'<>'2026-03-30' then raise exception 'wrong week'; end if;
     if target='morning' and (moment at time zone 'Europe/Stockholm')::time<>'09:00' then raise exception 'DST'; end if;
-    perform public.finish_schedule(101,job->>'lease');
+    if target='sunday' then
+      version:=public.publish_sunday(101,jsonb_build_object('start',job->>'start','meals','[]'::jsonb,
+        'cart','[]'::jsonb),'[]',(public.week_stock(101,(job->>'start')::date)->>'revision')::bigint);
+      if not public.finish_schedule(101,job->>'lease',p_version=>version) then raise exception 'proposal delivery'; end if;
+    else
+      perform public.finish_schedule(101,job->>'lease');
+    end if;
     sent:=sent+1;
     if public.claim_schedule(101,moment) is not null then raise exception 'duplicate'; end if;
   end loop;
@@ -45,14 +53,14 @@ begin
   review:=public.inventory_action(101,'/inventory');
   if review->>'text' not like '%milk%' or review->>'text' not like '%check quantity%' then raise exception 'missed uncertain stock'; end if;
   if review->>'text' like '%rice ·%' then raise exception 'asked about confirmed stock'; end if;
-  job:=public.claim_schedule(101,'2026-12-31 10:00Z');
+  job:=public.claim_schedule(101,(next_monday+3+time '11:00') at time zone 'Europe/Stockholm');
   if job is null or job->>'event'<>'thursday' or job->>'text' not like '%Inventory%' or job->>'confirm' not like 'approve:%' or job->>'adjust' is distinct from 'adjust' then raise exception 'thursday review'; end if;
   perform public.finish_schedule(101,job->>'lease');
-  job:=public.claim_schedule(101,'2026-12-28 08:00Z');
+  job:=public.claim_schedule(101,(next_monday+time '09:00') at time zone 'Europe/Stockholm');
   if job is null or job->>'text' not like '%No active plan%' then raise exception 'missing plan'; end if;
   perform public.finish_schedule(101,job->>'lease');
-  perform public.propose_week(101, jsonb_build_object('start','2027-01-04','cart','[]'::jsonb,'meals','[[{"meal":"lunch","title":"Rice bowl"}]]'::jsonb), '[]', (public.week_stock(101,'2027-01-04')->>'revision')::bigint);
-  job:=public.claim_schedule(101,'2027-01-03 09:00Z');
-  if job is null or job->>'event'<>'sunday' or job->'state'->'plan'->>'start'<>'2027-01-04' then raise exception 'sunday proposal'; end if;
+  perform public.propose_week(101, jsonb_build_object('start',next_monday+7,'cart','[]'::jsonb,'meals','[[{"meal":"lunch","title":"Rice bowl"}]]'::jsonb), '[]', (public.week_stock(101,next_monday+7)->>'revision')::bigint);
+  job:=public.claim_schedule(101,(next_monday+6+time '10:00') at time zone 'Europe/Stockholm');
+  if job is null or job->>'event'<>'sunday' or job->'state'->'plan'->>'start'<>(next_monday+7)::text then raise exception 'sunday proposal'; end if;
 end $$;
 rollback;
