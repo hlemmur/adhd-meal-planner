@@ -1,6 +1,15 @@
 import { deliver, type Message, render, type State } from "../_shared/checklist.ts";
 import type { Upload } from "../_shared/receipt.ts";
 type Rpc = (name: string, args?: Record<string, unknown>) => Promise<unknown>;
+export type ShoppingJob = {
+  id: number;
+  lease: string;
+  date: string;
+  action: string;
+  state: State;
+  reference?: string;
+  unavailable?: string[];
+};
 type Job = {
   id?: number;
   lease?: string;
@@ -8,7 +17,17 @@ type Job = {
   confirm?: string;
   adjust?: string;
   slot?: string;
-  view?: "today" | "week" | "shopping" | "change" | "proposal" | "replace" | "receipt";
+  view?:
+    | "today"
+    | "week"
+    | "shopping"
+    | "change"
+    | "proposal"
+    | "replace"
+    | "receipt"
+    | "substitution";
+  reference?: string;
+  unavailable?: string[];
   upload?: Upload;
   date?: string;
   state?: State;
@@ -26,9 +45,25 @@ export async function drain(
     state?: State,
   ) => Promise<{ text: string; confirm?: string }>,
   answer?: (id: string) => Promise<void>,
+  shopping?: (job: ShoppingJob) => Promise<{ text: string }>,
 ) {
   let job = await rpc("claim_update") as Job | null;
   if (!job) return false;
+  if (job.view === "substitution") {
+    if (!shopping || !job.state || !job.action || !job.date || !job.lease || job.id === undefined) {
+      throw Error("Missing shopping handler");
+    }
+    const result = await shopping({
+      id: job.id,
+      lease: job.lease,
+      state: job.state,
+      date: job.date,
+      action: job.action,
+      reference: job.reference,
+      unavailable: job.unavailable,
+    });
+    job = { id: job.id, lease: job.lease, ...result };
+  }
   if (job.view === "receipt") {
     if (!review || !job.upload || !job.date) throw Error("Missing receipt handler");
     const result = await review(job.upload, job.date, job.state);
@@ -41,7 +76,7 @@ export async function drain(
   if (job.callback && answer) await answer(job.callback).catch(() => {});
   if (job.view === "replace" && job.state && job.action && replace) {
     await deliver(await replace(job.state, job.action), (message) => send(message));
-  } else if (job.view && job.view !== "receipt" && job.state) {
+  } else if (job.view && job.view !== "receipt" && job.view !== "substitution" && job.state) {
     await deliver(
       render(job.state, job.view, job.day, job.slot),
       (message: Message) => send(message),

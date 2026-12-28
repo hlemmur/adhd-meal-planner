@@ -17,7 +17,11 @@ export type CatalogIdentity = {
   unit: string;
   pack?: { name: string };
 };
-export function matchIngredient(catalog: CatalogIdentity[], name: string, id?: string) {
+export function matchIngredient<T extends CatalogIdentity>(
+  catalog: T[],
+  name: string,
+  id?: string,
+) {
   const key = name.trim().toLowerCase();
   return catalog.filter((item) =>
     [item.id, item.name, item.pack?.name].some((value) => value?.trim().toLowerCase() === key) ||

@@ -6,6 +6,53 @@ import { freshCatalog } from "./week-store.ts";
 import { rpc } from "./rpc.ts";
 import type { Profile } from "./profile.ts";
 import type { ShoppingContext } from "./bea.ts";
+import { shoppingSubstitution } from "./shopping.ts";
+import type { ShoppingJob } from "../telegram/worker.ts";
+
+export async function replaceShopping(chat: number, job: ShoppingJob) {
+  const { state, date, action, reference, unavailable } = job;
+  const key = { p_chat: chat, p_start: state.plan.start };
+  const snapshot = await rpc("week_stock", key);
+  const history = await rpc("meal_history", key);
+  const profile = await rpc("pilot_profile", { p_chat: chat }) as Profile;
+  const pricing = await freshCatalog(chat, {
+    now: new Date().toISOString(),
+    shoppingDate: date,
+    channel: "store",
+    member: false,
+    selfScan: false,
+  });
+  const result = shoppingSubstitution({
+    state,
+    date,
+    reference,
+    unavailable,
+    input: {
+      ...history,
+      ...pricing,
+      profile,
+      stock: snapshot.stock,
+      sunday: snapshot.sunday,
+      spentOre: snapshot.spentOre,
+    },
+  }, action);
+  const saved = await rpc("shopping_reply", {
+    p_chat: chat,
+    p_id: job.id,
+    p_lease: job.lease,
+    p_version: state.version,
+    p_revision: snapshot.revision,
+    p_reference: result.reference ?? null,
+    p_unavailable: result.unavailable ?? unavailable ?? [],
+    p_text: result.text,
+    p_plan: result.change ?? null,
+    p_catalog: result.change ? pricing.catalog : null,
+  });
+  if (saved) return { text: result.text };
+  const stale = { text: "The plan or stock changed. Open /shopping and try again." };
+  await rpc("save_review", { p_id: job.id, p_lease: job.lease, p_review: stale });
+  return stale;
+}
 export async function replaceMeal(chat: number, state: State, action: string) {
   const [, d, i] = action.split(":");
   const day = Number(d), index = Number(i);
