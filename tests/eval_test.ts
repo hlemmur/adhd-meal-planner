@@ -1,4 +1,7 @@
 import { dayCases, receiptCases, weeklyProfiles } from "../evals/cases.ts";
+import { scoreProposal } from "../evals/evidence.ts";
+import { chooseWeek } from "../supabase/functions/_shared/week.ts";
+import type { Recipe } from "../supabase/functions/_shared/day.ts";
 import {
   runEval,
   scoreDayCase,
@@ -65,4 +68,80 @@ Deno.test("offline eval scores every fixture without publishing invalid plans", 
   if (report.weeks.some((row) => row.published && row.outcome !== "pass")) {
     throw Error("published invalid week");
   }
+});
+
+Deno.test("weekly evidence preserves independent tiers, discovery, reserve and uncertain prices", () => {
+  const entry = structuredClone(weeklyProfiles[1]!);
+  const days = entry.days as Recipe[][];
+  const meal = days[0]![0]!;
+  meal.steps[1]!.minutes = 18;
+  entry.profile.cookingMinutes = 20;
+  entry.history = days.flat().slice(0, 7) as typeof entry.history;
+  entry.spentOre = 10500;
+  entry.catalog.find((p) => p.id === "rice")!.pack!.estimate = true;
+  const plan = chooseWeek(entry, [days]);
+  const evidence = scoreProposal(entry, plan);
+  if (
+    evidence.evaluation.days[0]!.meals[0]!.time.tier !== 2 ||
+    evidence.evaluation.days[0]!.meals[0]!.time.actual !== 22 ||
+    evidence.evaluation.weekly.kcal.target !== 14000 ||
+    evidence.discovery.new !== 14 || evidence.proteins.flat().length !== 21 ||
+    !evidence.exceptions.some((x) => x.criterion === "prep_time" && x.reason) ||
+    !evidence.exceptions.some((x) => x.criterion === "cart_target") ||
+    evidence.spending.remainingOre !== 4800 || evidence.spending.reserveOre !== 4400 ||
+    evidence.prices.filter((line) => line.estimated).length !== 1 ||
+    !evidence.prices.every((line) => line.source && line.observedAt && line.stock === "unknown") ||
+    evidence.delivery.status !== "rendered" || !evidence.delivery.shoppingMessages
+  ) throw Error("missing proposal evidence");
+});
+
+Deno.test("the offline report covers both runs and retains day and weekly diagnostics", () => {
+  const report = runEval();
+  if (
+    report.weeks.filter((row) => row.published).length !== 10 ||
+    !report.weeks.every((row) => !row.published || row.proposal?.evaluation.days.length === 7) ||
+    !report.days.every((row) => !row.published || row.day?.meals.length)
+  ) throw Error("incomplete evidence");
+});
+
+Deno.test("a renamed catalog in another store preserves the arithmetic and a stocked week needs no purchases", () => {
+  const original = weeklyProfiles[0]!;
+  const other = structuredClone(original);
+  other.profile.store = "example-online";
+  other.context.channel = "online";
+  other.profile.pantry = { assumed: ["alt-oil", "alt-pepper"], missing: [] };
+  for (const product of other.catalog) {
+    product.id = "alt-" + product.id;
+    product.name = "Alternate " + product.name;
+    product.pack!.name = product.name;
+    product.pack!.source = "https://other.example.invalid/shop";
+  }
+  for (const meal of (other.days as Recipe[][]).flat()) {
+    for (const ingredient of meal.ingredients) ingredient.id = "alt-" + ingredient.id;
+  }
+  const before = scoreWeeklyCase(original).proposal!;
+  const after = scoreWeeklyCase(other).proposal!;
+  if (
+    before.store === after.store ||
+    JSON.stringify(before.evaluation) !== JSON.stringify(after.evaluation) ||
+    JSON.stringify(before.spending) !== JSON.stringify(after.spending) ||
+    JSON.stringify(before.proteins) !== JSON.stringify(after.proteins)
+  ) throw Error("store or names changed the result");
+  other.stock = other.catalog.map(({ id, unit }) => ({
+    id,
+    ingredient: id,
+    amount: 10000,
+    unit,
+    location: "pantry",
+    opened: false,
+    priority: 1,
+    confidence: "confirmed",
+  }));
+  for (const product of other.catalog) product.pack = undefined;
+  const stocked = scoreWeeklyCase(other).proposal!;
+  if (stocked.prices.length || stocked.spending.cartOre || !stocked.delivery.shoppingMessages) {
+    throw Error("unexpected purchases or missing empty list");
+  }
+  other.stock = [];
+  if (scoreWeeklyCase(other).published) throw Error("unpriceable week published");
 });
