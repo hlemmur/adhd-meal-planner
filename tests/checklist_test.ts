@@ -41,7 +41,7 @@ const plan = {
     meal: "lunch",
     title: "Rice",
     minutes: 10,
-    nutrition: { kcal: 450, protein: 20 },
+    nutrition: { kcal: 450, protein: 20, fat: 14.6, carbs: 59.4 },
     ingredients: [{ id: "rice", amount: 100 }],
     steps: [{ text: "Cook", minutes: 10, heat: "low" }],
   }]],
@@ -93,8 +93,9 @@ Deno.test("a saved recipe uses kitchen measures, a single cuisine label and plai
     const phrase of [
       "Dinner · Crispy Seitan Fried Rice",
       "16 min · Cantonese",
-      "132 g rice",
-      "137 g seitan",
+      "130 g rice",
+      "140 g seitan",
+      "20 g protein · 15 g fat · 59 g carbs",
       "⅓ medium carrot",
       "1 tbsp oil",
       "80 ml milk",
@@ -138,7 +139,7 @@ Deno.test("measure oil by spoon and retain grams or millilitres for other foods"
     plan: { ...plan, meals: [[meal]] },
   };
   const text = render(saved, "today")[0]!.text!;
-  for (const phrase of ["1½ tsp olive oil", "1 medium carrot", "106 g flour", "110 ml juice"]) {
+  for (const phrase of ["1½ tsp olive oil", "1 medium carrot", "110 g flour", "110 ml juice"]) {
     if (!text.includes(phrase)) throw Error(phrase);
   }
   const swedish = render({
@@ -151,6 +152,28 @@ Deno.test("measure oil by spoon and retain grams or millilitres for other foods"
   }, "today")[0]!.text!;
   if (!swedish.includes("1½ tsp olive oil") || !swedish.includes("1 medium carrot")) {
     throw Error("missing Swedish catalog conversion");
+  }
+});
+
+Deno.test("use sensible increments for portions and avoid awkward spoon fractions", () => {
+  const meal = {
+    ...plan.meals[0]![0]!,
+    ingredients: [{ id: "rice", amount: 86 }, { id: "oil", amount: 8.75 }, {
+      id: "salt",
+      amount: 1.5,
+    }],
+  };
+  const text = render({
+    ...state,
+    catalog: [...state.catalog, { id: "oil", name: "Oil", unit: "ml" }, {
+      id: "salt",
+      name: "Salt",
+      unit: "g",
+    }],
+    plan: { ...plan, meals: [[meal]] },
+  }, "today")[0]!.text!;
+  if (!text.includes("90 g rice") || !text.includes("2 tsp oil") || !text.includes("1.5 g salt")) {
+    throw Error("unhelpful measure");
   }
 });
 

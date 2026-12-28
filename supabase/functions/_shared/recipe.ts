@@ -4,7 +4,11 @@ import type { Meal } from "./day.ts";
 export type DisplayRecipe =
   & Pick<Meal, "title" | "meal" | "ingredients" | "minutes" | "steps">
   & Partial<Pick<Meal, "cuisine">>
-  & { nutrition: Pick<Meal["nutrition"], "kcal" | "protein"> };
+  & {
+    nutrition:
+      & Pick<Meal["nutrition"], "kcal" | "protein">
+      & Partial<Pick<Meal["nutrition"], "fat" | "carbs">>;
+  };
 
 export function recipeTitle(recipe: DisplayRecipe) {
   const cuisine = recipe.cuisine?.trim();
@@ -43,12 +47,10 @@ function measure(item: CatalogIdentity, amount: number) {
   const raw = item.name.trim().toLowerCase();
   const name = englishNames[raw] ?? raw;
   if (item.unit === "ml" && /\boil\b/.test(name) && amount >= 1.25) {
-    const quarters = Math.round(amount / 1.25);
-    const size = quarters >= 12 ? 12 : 4;
-    const whole = Math.floor(quarters / size);
-    const fraction = ["", "¼", "½", "¾"][Math.round(quarters % size * 4 / size)];
-    const quantity = (whole || "") + (fraction ?? "");
-    if (quantity) return quantity + (size === 12 ? " tbsp " : " tsp ") + name;
+    const tablespoons = amount >= 12.5;
+    const halves = Math.round(amount / (tablespoons ? 7.5 : 2.5));
+    const quantity = (Math.floor(halves / 2) || "") + (halves % 2 ? "½" : "");
+    return quantity + (tablespoons ? " tbsp " : " tsp ") + name;
   }
   const size = pieces[name];
   if (item.unit === "g" && size) {
@@ -61,7 +63,10 @@ function measure(item: CatalogIdentity, amount: number) {
     const part = portions.find(([value]) => Math.abs(count - value) < .045);
     if (part) return part[1] + " medium " + name;
   }
-  const rounded = amount < 10 ? Math.round(amount * 10) / 10 : Math.round(amount);
+  const increment = amount >= 50 ? 10 : amount >= 10 ? 5 : 1;
+  const rounded = amount < 10
+    ? Math.round(amount * 10) / 10
+    : Math.round(amount / increment) * increment;
   return (rounded || amount) + " " + item.unit + " " + name;
 }
 
@@ -90,10 +95,15 @@ export function recipeText(recipe: DisplayRecipe, catalog: CatalogIdentity[]) {
   const tags = [
     Math.round(recipe.minutes) + " min",
     cuisine && !title.toLowerCase().includes(cuisine.toLowerCase()) ? cuisine : "",
-    "~" + Math.round(recipe.nutrition.kcal) + " kcal",
-    Math.round(recipe.nutrition.protein) + " g protein",
     "1 portion",
   ].filter(Boolean);
+  const macros = [
+    "~" + Math.round(recipe.nutrition.kcal) + " kcal",
+    ...(["protein", "fat", "carbs"] as const).flatMap((key) => {
+      const grams = recipe.nutrition[key];
+      return grams === undefined ? [] : [Math.round(grams) + " g " + key];
+    }),
+  ];
   const items = recipe.ingredients.map(({ id, amount }) => {
     const item = catalog.find((c) => c.id === id);
     if (!item) throw Error("Missing ingredient");
@@ -103,5 +113,13 @@ export function recipeText(recipe: DisplayRecipe, catalog: CatalogIdentity[]) {
   const names = items.map(({ item }) => item.name);
   const steps = recipe.steps.map((step, index) => index + 1 + ". " + instruction(step, names));
   const meal = recipe.meal.charAt(0).toUpperCase() + recipe.meal.slice(1);
-  return [meal + " · " + title, tags.join(" · "), "", ...ingredients, "", ...steps].join("\n");
+  return [
+    meal + " · " + title,
+    tags.join(" · "),
+    macros.join(" · "),
+    "",
+    ...ingredients,
+    "",
+    ...steps,
+  ].join("\n");
 }
