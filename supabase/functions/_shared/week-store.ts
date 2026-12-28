@@ -59,12 +59,13 @@ export async function planFromInventory(
     throw Error("Inventory changed. Replan with the latest stock.");
   }
   if (result.status !== "ready") return result;
-  const version = await rpc("propose_week", {
+  const version = await rpc("publish_sunday", {
     p_chat: chat,
     p_plan: result.plan,
     p_catalog: input.catalog,
     p_revision: snapshot.revision,
   });
+  if (version === null) return { status: "deferred" as const };
   return { ...result, version };
 }
 
@@ -92,7 +93,7 @@ export async function proposeSunday(
   }, geminiGenerator(Deno.env.get("GEMINI_API_KEY") ?? "", Deno.env.get("GEMINI_MODEL") ?? ""));
   if (result.status === "deferred") return "deferred";
   if (result.status !== "ready" || !("version" in result) || !result.plan) {
-    return "Could not plan next week. Open /week after checking stock and prices.";
+    return "Planning is delayed. Check stock and prices before the next attempt.";
   }
   return {
     version: Number(result.version),

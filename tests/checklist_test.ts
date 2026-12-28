@@ -147,6 +147,34 @@ Deno.test("unknown prices flag incomplete totals", () => {
     throw Error("misleading total");
   }
 });
+Deno.test("a versioned proposal shows reserve use, exception and remaining budget", () => {
+  const proposal = render({
+    ...state,
+    plan: {
+      ...plan,
+      cartOre: 41200,
+      remainingOre: 4800,
+      usesMargin: true,
+      cart: [{ ...plan.cart[0]!, ore: 41200 }],
+      discovery: { new: 14 },
+      exceptions: [{ criterion: "protein_rotation", reason: "Finish an opened pack", tier: 1 }],
+    },
+  }, "proposal");
+  const text = proposal.map((m) => m.text).join("\n");
+  for (
+    const part of [
+      "412.00 SEK",
+      "48.00 SEK left",
+      "44.00 SEK",
+      "Finish an opened pack",
+      "14 new",
+      "accept:3",
+    ]
+  ) {
+    if (!JSON.stringify(proposal).includes(part)) throw Error(part);
+  }
+  if (!text.includes("reserve")) throw Error("missing reserve");
+});
 Deno.test("only applied offers display a validity date", () => {
   const item = { ...plan.cart[0]!, estimated: false, bundles: 1 };
   const list = (bundles: number) =>

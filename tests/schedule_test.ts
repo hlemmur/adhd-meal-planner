@@ -136,3 +136,61 @@ Deno.test("missing active plans ask for a review instead of a stale reminder", a
   });
   if (!sent[0]?.includes("No active plan")) throw Error("stale reminder");
 });
+
+Deno.test("a Sunday delay notice never finishes planning and is sent only once", async () => {
+  const calls: string[] = [];
+  let noticeSent = false;
+  const rpc = (name: string, args?: Record<string, unknown>) => {
+    if (name === "claim_schedule") {
+      return Promise.resolve({
+        event: "sunday",
+        date: "2026-03-29",
+        lease: "sun",
+        cursor: 0,
+        noticeSent,
+      });
+    }
+    if (name === "finish_schedule") {
+      if (args?.p_more !== true || args.p_cursor !== undefined) {
+        throw Error("planning marked complete");
+      }
+      noticeSent = true;
+    }
+    return Promise.resolve(true);
+  };
+  const send = (body: { text?: string }) => {
+    calls.push(body.text!);
+    return Promise.resolve();
+  };
+  for (let i = 0; i < 2; i++) {
+    await runSchedule(101, rpc, send, () => Promise.resolve("Could not plan next week."));
+  }
+  if (calls.length !== 1 || !calls[0]!.includes("Could not plan")) throw Error("repeated notice");
+});
+
+Deno.test("Sunday proposal resumes at a versioned cursor without generating again", async () => {
+  let cursor = 0;
+  let version = 0;
+  let attempts = 0;
+  const sent: string[] = [];
+  const rpc = (name: string, args?: Record<string, unknown>) => {
+    if (name === "claim_schedule") {
+      return Promise.resolve({ event: "sunday", date: "2026-03-29", lease: "sun", cursor, state });
+    }
+    if (name === "finish_schedule" && args?.p_cursor) {
+      cursor = Number(args.p_cursor);
+      version = Number(args.p_version);
+    }
+    return Promise.resolve(true);
+  };
+  const run = () =>
+    runSchedule(101, rpc, (body) => {
+      if (++attempts === 2) throw Error("offline");
+      sent.push(body.text!);
+      return Promise.resolve();
+    }, () => Promise.reject(Error("replanned")));
+  await run().catch(() => {});
+  if (cursor !== 1 || version !== 3) throw Error("missing version");
+  await run();
+  if (sent.length !== 2 || !sent[1]!.includes("Shopping list")) throw Error("replayed proposal");
+});

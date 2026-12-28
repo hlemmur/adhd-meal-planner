@@ -7,6 +7,7 @@ type Job = {
   date: string;
   lease: string;
   cursor: number;
+  noticeSent?: boolean;
   state?: State;
   text: string;
   confirm?: string;
@@ -23,14 +24,19 @@ export async function runSchedule(
   if (!job) return false;
   const key = { p_chat: chat, p_lease: job.lease };
   if (job.event === "sunday" && !job.state && plan) {
-    const result = await plan(job.date);
-    if (result === "deferred") {
-      await rpc("finish_schedule", { ...key, p_more: true });
-      return true;
+    const result = await plan(job.date).catch(() => "Planning is delayed. I'll try again.");
+    if (typeof result === "string") {
+      const notice = result === "deferred" ? "Planning is delayed. I'll try again." : result;
+      const shouldNotify = job.noticeSent === false ||
+        (job.noticeSent === undefined && result !== "deferred");
+      if (shouldNotify && await rpc("schedule_active", key)) await send({ text: notice });
+      return await rpc("finish_schedule", { ...key, p_more: true, p_notice: shouldNotify });
     }
-    if (typeof result === "string") job.text = result;
-    else job.state = result;
+    job.state = result;
   }
+  const delivery = job.event === "sunday" && job.state
+    ? { ...key, p_version: job.state.version }
+    : key;
   const messages = scheduledMessages(job);
   for (let i = job.cursor; i < messages.length; i++) {
     if (!await rpc("schedule_active", key)) return false;
@@ -40,9 +46,9 @@ export async function runSchedule(
     } catch (error) {
       if (!message.photo) throw error;
     }
-    if (!await rpc("finish_schedule", { ...key, p_cursor: i + 1 })) return false;
+    if (!await rpc("finish_schedule", { ...delivery, p_cursor: i + 1 })) return false;
   }
-  return await rpc("finish_schedule", key);
+  return await rpc("finish_schedule", delivery);
 }
 function scheduledMessages(job: Job): Message[] {
   const { state, event, day, slot } = job;
