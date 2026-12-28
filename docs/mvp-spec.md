@@ -50,7 +50,7 @@ Support `/today`, `/week`, `/shopping`, `/inventory`, `/pause`, `/resume` and co
 
 ### Recipes and feedback
 
-Send each recipe with a descriptive title, a reference photo when available, total elapsed time, estimated calories and protein, portions, a separate ingredient list with exact quantities including seasonings, oils and sauces, then 3–5 numbered steps with heat and timing. Include all ingredients named in the title. Preserve the full recipe if a photo fails.
+Send each recipe with a descriptive title, a reference photo, total elapsed time, estimated calories and protein, portions, a separate ingredient list and 3–5 numbered steps. Show the cuisine once. Keep regional names for signature dishes. Write heat settings in the instructions and display the total time once. Use spoons for oil, familiar pieces for produce and grams or millilitres for other ingredients. Keep exact weights, volumes and step durations for calculations. Include all ingredients named in the title, including seasonings, oils and sauces. Preserve the full recipe if a photo fails.
 
 Place **❤️ Like** and **✅ Done** side by side on every recipe. Keep **Start**, **Snooze**, **Swap** and **Skip** available for meal actions. Use inline buttons as the primary controls. Accept short replies such as “lunch done” or “liked the sauce”. Ask which meal only when ambiguous. Native reactions are optional for a future integration. Telegram requires explicit subscription and administrator status for reaction updates, and its standard reaction list lacks ✅. See the [Bot API](https://core.telegram.org/bots/api#update).
 

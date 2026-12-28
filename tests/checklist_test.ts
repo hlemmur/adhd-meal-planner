@@ -52,6 +52,108 @@ const state = {
   checked: ["rice"],
   catalog: [{ id: "rice", name: "Rice", unit: "g" }],
 };
+Deno.test("a saved recipe uses kitchen measures, a single cuisine label and plain instructions", () => {
+  const recipe = {
+    ...plan.meals[0]![0]!,
+    meal: "dinner",
+    title: "Cantonese Crispy Seitan Fried Rice",
+    cuisine: "Cantonese",
+    minutes: 16,
+    ingredients: [
+      { id: "rice", amount: 132.4 },
+      { id: "seitan", amount: 137 },
+      { id: "carrot", amount: 27.9 },
+      { id: "oil", amount: 16 },
+      { id: "milk", amount: 80.4 },
+    ],
+    steps: [
+      { text: "Boil the rice base in water.", heat: "low", minutes: 9 },
+      {
+        text: "Sauté the carrot and seitan main until crisp for 4 minutes.",
+        heat: "high",
+        minutes: 4,
+      },
+      { text: "Toss the rice over high heat.", heat: "high", minutes: 3 },
+    ],
+  };
+  const saved = {
+    ...state,
+    catalog: [
+      ...state.catalog,
+      { id: "seitan", name: "Seitan", unit: "g" },
+      { id: "carrot", name: "Carrot", unit: "g" },
+      { id: "oil", name: "Oil", unit: "ml" },
+      { id: "milk", name: "Milk", unit: "ml" },
+    ],
+    plan: { ...plan, meals: [[recipe]] },
+  };
+  const before = JSON.stringify(saved);
+  const text = render(saved, "today", 0, "dinner")[0]!.text!;
+  for (
+    const phrase of [
+      "Dinner · Crispy Seitan Fried Rice",
+      "16 min · Cantonese",
+      "132 g rice",
+      "137 g seitan",
+      "⅓ medium carrot",
+      "1 tbsp oil",
+      "80 ml milk",
+      "Sauté the carrot and seitan over high heat until crisp.",
+    ]
+  ) if (!text.includes(phrase)) throw Error(phrase);
+  if (
+    text.match(/Cantonese/g)?.length !== 1 || text.match(/\d+ min/g)?.length !== 1 ||
+    /· (low|high|off)|rice base|seitan main|27\.9|16 ml/.test(text) ||
+    JSON.stringify(saved) !== before
+  ) throw Error("unreadable recipe or changed quantities");
+  if (
+    !render(saved, "week")[0]!.text!.includes("Crispy Seitan Fried Rice") ||
+    render(saved, "week")[0]!.text!.includes("Cantonese")
+  ) throw Error("inconsistent menu title");
+  recipe.title = "Cantonese Char Siu";
+  const signature = render(saved, "today")[0]!.text!;
+  if (!signature.includes(recipe.title) || signature.match(/Cantonese/g)?.length !== 1) {
+    throw Error("signature dish name");
+  }
+});
+
+Deno.test("measure oil by spoon and retain grams or millilitres for other foods", () => {
+  const meal = {
+    ...plan.meals[0]![0]!,
+    ingredients: [
+      { id: "oil", amount: 7.5 },
+      { id: "carrot", amount: 80 },
+      { id: "flour", amount: 106.3 },
+      { id: "juice", amount: 110 },
+    ],
+  };
+  const saved = {
+    ...state,
+    catalog: [
+      { id: "oil", name: "Olive oil", unit: "ml" },
+      { id: "carrot", name: "Carrot", unit: "g" },
+      { id: "flour", name: "Flour", unit: "g" },
+      { id: "juice", name: "Juice", unit: "ml" },
+    ],
+    plan: { ...plan, meals: [[meal]] },
+  };
+  const text = render(saved, "today")[0]!.text!;
+  for (const phrase of ["1½ tsp olive oil", "1 medium carrot", "106 g flour", "110 ml juice"]) {
+    if (!text.includes(phrase)) throw Error(phrase);
+  }
+  const swedish = render({
+    ...saved,
+    catalog: [
+      { id: "oil", name: "Olivolja", unit: "ml" },
+      { id: "carrot", name: "Morot", unit: "g" },
+      ...saved.catalog.slice(2),
+    ],
+  }, "today")[0]!.text!;
+  if (!swedish.includes("1½ tsp olive oil") || !swedish.includes("1 medium carrot")) {
+    throw Error("missing Swedish catalog conversion");
+  }
+});
+
 Deno.test("long recipes keep the action on the last message and allow a specific change", () => {
   const large = {
     ...state,
@@ -201,5 +303,7 @@ Deno.test("a failed reference photo preserves the complete recipe", async () => 
     sent.push(String(body.text));
     return Promise.resolve();
   });
-  if (!sent.join().includes("100 g") || !sent.join().includes("low")) throw Error("lost recipe");
+  if (!sent.join().includes("100 g") || !sent.join().includes("low heat")) {
+    throw Error("lost recipe");
+  }
 });
