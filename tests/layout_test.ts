@@ -278,6 +278,95 @@ Deno.test("344 SEK pack arithmetic is independent of the single-protein day rule
   throw Error("single protein day accepted");
 });
 
+Deno.test("a failed rotation repair stays bounded and never publishes repeated dishes", async () => {
+  const entry = weeklyProfiles[0]!;
+  const drafts = (entry.days as Recipe[][]).flat().map((meal, index) => ({
+    ...meal,
+    index,
+    method: "pan crisp",
+    style: "bowl",
+    flavour: "citrus",
+    texture: "crisp",
+    ingredients: meal.ingredients.map((item, i) => ({
+      ...item,
+      role: ["base", "main", "vegetable", "pantry"][i],
+    })),
+  }));
+  drafts[6]!.ingredients = structuredClone(drafts[0]!.ingredients);
+  let attempts = 0;
+  const result = await generateConceptWeek(entry, (prompt) => {
+    const request = JSON.parse(prompt);
+    if (!request.repair) return Promise.resolve(JSON.stringify(drafts));
+    attempts++;
+    return Promise.resolve(attempts === 1 ? "invalid" : JSON.stringify([drafts[6]]));
+  });
+  if (attempts !== 2 || result.status !== "failed" || result.reason !== "Repeated dish") {
+    throw Error("unsafe or unbounded repair");
+  }
+});
+
+Deno.test("repair duplicate dishes and protein conflicts before requesting recipe prose", async () => {
+  const entry = weeklyProfiles[0]!;
+  const originals = (entry.days as Recipe[][]).flat().map((meal, index) => ({
+    ...meal,
+    index,
+    method: "pan crisp",
+    style: "bowl",
+    flavour: "citrus",
+    texture: "crisp",
+    ingredients: meal.ingredients.map((item, i) => ({
+      ...item,
+      role: ["base", "main", "vegetable", "pantry"][i],
+    })),
+  }));
+  const drafts = structuredClone(originals);
+  drafts[6]!.ingredients = structuredClone(originals[0]!.ingredients);
+  drafts[10]!.ingredients[1]!.id = drafts[9]!.ingredients[1]!.id;
+  drafts[15]!.ingredients[1]!.id = drafts[12]!.ingredients[1]!.id;
+  let repairs = 0;
+  let prose = 0;
+  const result = await generateConceptWeek(entry, (prompt) => {
+    const request = JSON.parse(prompt);
+    if (request.repair) {
+      repairs++;
+      const indices = request.concepts.map((c: { index: number }) => c.index);
+      if (
+        indices.join() !== "6,10,15" || !request.repair.conflicts.every(
+          (c: { avoidProteins: string[] }) => c.avoidProteins.length,
+        )
+      ) throw Error("missing rotation context " + indices.join());
+      return Promise.resolve(JSON.stringify(indices.map((index: number) => originals[index])));
+    }
+    if (request.concepts) return Promise.resolve(JSON.stringify(drafts));
+    prose++;
+    return Promise.resolve(
+      JSON.stringify(originals.map(({ index, title, equipment, cuisine }, i) => ({
+        index,
+        title,
+        equipment,
+        cuisine,
+        steps: [{ text: "Prep", heat: "off", minutes: 2 }, {
+          text: "Cook " +
+            request.weeklyRecipes[i].ingredients.map((x: { name: string }) => x.name).join(" "),
+          heat: "low",
+          minutes: 10,
+        }, { text: "Serve", heat: "off", minutes: 1 }],
+      }))),
+    );
+  });
+  if (result.status !== "ready" || repairs !== 1 || prose !== 1) {
+    throw Error(
+      "rotation repair failed " +
+        JSON.stringify({
+          repairs,
+          prose,
+          status: result.status,
+          reason: result.status === "failed" ? result.reason : undefined,
+        }),
+    );
+  }
+});
+
 Deno.test("two targeted repair attempts keep a viable affordable week when repairs fail", async () => {
   const entry = weeklyProfiles[0]!;
   const profile = { ...entry.profile, budgetSek: 350 };
