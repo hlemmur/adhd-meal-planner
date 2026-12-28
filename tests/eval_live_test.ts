@@ -1,8 +1,8 @@
 import { boundReached, liveDay } from "../scripts/eval-helpers.ts";
 import { generateDay, type Recipe } from "../supabase/functions/_shared/day.ts";
 import { runLiveEval } from "../scripts/eval-live.ts";
-import { dayCases, weeklyProfiles } from "../evals/cases.ts";
-import { summarize } from "../evals/score.ts";
+import { dayCases, promptVersion, weeklyProfiles } from "../evals/cases.ts";
+import { reviewLive, summarize } from "../evals/score.ts";
 import { runSchedule } from "../supabase/functions/_shared/schedule.ts";
 import { chooseWeek } from "../supabase/functions/_shared/week.ts";
 import { render } from "../supabase/functions/_shared/checklist.ts";
@@ -145,6 +145,42 @@ Deno.test("full runner uses ten independent weekly runs and rejects incomplete o
   if (score().pass) throw Error("deferred pass");
   const limited = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "10" }, model);
   if (limited.calls !== 10 || !limited.pending) throw Error("quota");
+});
+
+Deno.test("the pilot review accepts only complete identified days and rechecks the full batch", async () => {
+  const { model } = mockModel();
+  const result = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "23" }, model);
+  const saved = { ...result, live: true, runId: "test-run", model: "test", promptVersion };
+  const rating = { clarity: 4, appeal: 4, variety: 4, effort: 4 };
+  const sample = {
+    runId: saved.runId,
+    caseId: "balanced:1",
+    days: [5, 6],
+    scores: Array(6).fill(rating),
+  };
+  const report = reviewLive(saved, sample);
+  if (
+    !report.pass || report.human.reviewed !== 6 || report.human.published !== 233 ||
+    report.human.sample?.caseId !== sample.caseId
+  ) throw Error("missing sample scope");
+  if (!reviewLive(saved, { ...sample, days: [1], scores: sample.scores.slice(0, 3) }).pass) {
+    throw Error("single full day");
+  }
+  for (
+    const ratings of [
+      { ...sample, runId: "another" },
+      { ...sample, days: [5, 5] },
+      { ...sample, days: [5, 8] },
+      { ...sample, caseId: "missing" },
+      { ...sample, scores: sample.scores.slice(0, 5) },
+      { ...sample, scores: Array(6).fill({ ...rating, variety: 3 }) },
+    ]
+  ) {
+    if (reviewLive(saved, ratings).pass) throw Error("invalid sample passed");
+  }
+  const published = saved.weeks.find((week) => week.id === "maintenance:1")!;
+  delete published.proposal;
+  if (reviewLive(saved, sample).pass) throw Error("unreviewed case bypassed validation");
 });
 
 Deno.test("a generated proposal survives an interrupted send and drives seven days of delivery", async () => {

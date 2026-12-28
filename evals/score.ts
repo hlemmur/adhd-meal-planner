@@ -129,6 +129,43 @@ export function runEval(options: {
     options.live ? issues.join(", ") || "Live results required" : undefined,
   );
 }
+type ReviewSample = { caseId: string; days: number[] };
+type Review = {
+  runId: string;
+  scores: Parameters<typeof scoreHumanReview>[0];
+  caseId?: string;
+  days?: number[];
+};
+
+export function reviewLive(
+  saved: {
+    days: Score[];
+    weeks: Score[];
+    recipes: Record<string, unknown>;
+    live: boolean;
+    promptVersion: string;
+    runId: string;
+    model: string;
+    pending?: unknown;
+  },
+  review: Review,
+) {
+  const valid = saved.live && !saved.pending && saved.promptVersion === promptVersion &&
+    !!saved.runId && saved.runId === review.runId && Array.isArray(review.scores);
+  const sample = review.caseId !== undefined || review.days !== undefined
+    ? { caseId: review.caseId ?? "", days: review.days ?? [] }
+    : undefined;
+  return summarize(
+    saved,
+    valid ? review.scores : [],
+    true,
+    saved.model,
+    Date.now(),
+    valid ? undefined : "Review does not match the live evaluation",
+    sample,
+  );
+}
+
 export function summarize(
   rows: { days: Score[]; weeks: Score[]; recipes?: Record<string, unknown> },
   ratings: Parameters<typeof scoreHumanReview>[0] | undefined,
@@ -136,19 +173,38 @@ export function summarize(
   model: string | undefined,
   started: number,
   reason?: string,
+  sample?: ReviewSample,
 ) {
   const { days, weeks } = rows;
   const receipts = receiptCases.map(scoreReceiptCase);
-  const human = scoreHumanReview(ratings ?? []);
+  const human = {
+    ...scoreHumanReview(ratings ?? []),
+    reviewed: ratings?.length ?? 0,
+    published: 0,
+    sample,
+  };
   if (live) {
     const recipes = rows.recipes ?? {};
     const published = [...days, ...weeks].filter((r) => r.published);
-    const count = published.reduce((total, row) => {
+    human.published = published.reduce((total, row) => {
       const meals = recipes[row.id];
       return total + (Array.isArray(meals) ? meals.flat().length : 0);
     }, 0);
+    let required = human.published;
+    if (sample) {
+      const week = recipes[sample.caseId];
+      const valid = rows.weeks.some((r) => r.id === sample.caseId && r.published) &&
+        Array.isArray(week) && Array.isArray(sample.days) && sample.days.length >= 1 &&
+        sample.days.length <= 2 && new Set(sample.days).size === sample.days.length &&
+        sample.days.every((day) =>
+          Number.isInteger(day) && day >= 1 && day <= 7 && Array.isArray(week[day - 1])
+        );
+      required = valid && Array.isArray(week)
+        ? sample.days.reduce((total, day) => total + week[day - 1].length, 0)
+        : -1;
+    }
     human.pass &&= published.every((r) => Array.isArray(recipes[r.id])) &&
-      count === ratings?.length;
+      required === ratings?.length;
   }
   const feasibleIds = weeklyProfiles.flatMap((c) => [c.id + ":1", c.id + ":2"]);
   const feasible = weeks.filter((r) => feasibleIds.includes(r.id));
