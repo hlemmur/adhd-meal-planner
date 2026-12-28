@@ -109,7 +109,11 @@ Deno.test("Telegram receives a real photo, recipe caption and actions in a singl
     if (
       !String(url).endsWith("/sendPhoto") || !(body.get("photo") instanceof Blob) ||
       !String(body.get("caption")).includes(card.text!) ||
-      !String(body.get("caption")).includes(card.reference!.source) ||
+      !String(body.get("caption")).endsWith(
+        "#" + card.reference!.file.replace(".jpg", "") + '">source</a>',
+      ) ||
+      body.get("parse_mode") !== "HTML" ||
+      String(body.get("caption")).includes("Serving reference") ||
       !String(body.get("reply_markup")).includes("done:0:1:3")
     ) throw Error("incomplete Telegram photo");
     return Promise.resolve(Response.json({ ok: true }));
@@ -143,7 +147,7 @@ Deno.test("a long recipe keeps the photo credit separate and all controls on the
     if (path === "sendPhoto") {
       const body = init?.body as FormData;
       if (
-        body.get("reply_markup") || !String(body.get("caption")).includes(card.reference!.source)
+        body.get("reply_markup") || !String(body.get("caption")).endsWith('">source</a>')
       ) {
         throw Error("incorrect photo caption");
       }
@@ -168,4 +172,18 @@ Deno.test("a failed image upload still delivers the complete text and actions", 
     return Promise.resolve(Response.json({ ok: true }));
   });
   if (calls.join() !== "sendPhoto,sendMessage") throw Error("fallback");
+});
+
+Deno.test("photo captions escape recipe text and use one source link", async () => {
+  const card = render(state, "today", 0, "lunch")[0]!;
+  card.text = "Rice & beans <5 minutes";
+  await sendTelegram("test", 101, card, (_url, init) => {
+    const form = init?.body as FormData;
+    const caption = String(form.get("caption"));
+    if (
+      !caption.startsWith("Rice &amp; beans &lt;5 minutes") ||
+      caption.match(/<a href=/g)?.length !== 1 || !caption.includes(">source</a>")
+    ) throw Error("unsafe or verbose caption");
+    return Promise.resolve(Response.json({ ok: true }));
+  });
 });
