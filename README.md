@@ -120,7 +120,11 @@ call, then claims one due scheduled delivery. Cron invokes that worker every
 minute through `dispatch_worker` after Vault has `consumer_function_url` and
 `internal_job_secret`. A failed send leaves the job available for retry after
 60 seconds. A network timeout after delivery may result in a repeated message.
-Sunday planning uses the saved catalogue and current confirmed stock. Pause
+Sunday planning and meal swaps use the saved catalogue, current confirmed stock
+and reviewed [ICA recipes](supabase/functions/_shared/ica-recipes.ts). Each
+recipe's source page and original image must be accessible. If the ingredient
+mapping or publisher's record changes, the planner skips that dish. An incomplete
+week stays pending. The legacy model evaluation measures the earlier planner. Pause
 stops generation and delivery. Resume schedules future events only.
 
 To run the database test on a fresh local Supabase stack, run

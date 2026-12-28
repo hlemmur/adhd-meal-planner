@@ -68,6 +68,14 @@ export function shoppingSubstitution(
   const from = source[0]!;
   const missing = request.missing ? [...new Set([...unavailable, from.id])] : unavailable;
   const response = { reference: from.id, unavailable: missing };
+  if (
+    state.plan.meals.flat().some((m) => m.source && m.ingredients.some((i) => i.id === from.id))
+  ) {
+    return {
+      ...response,
+      text: "Choose Swap on the affected meal to find a different recipe with its own photo.",
+    };
+  }
   const candidates = request.to
     ? matchIngredient(input.catalog, request.to)
     : input.catalog.filter((p) => p.proteinGroup === from.proteinGroup);

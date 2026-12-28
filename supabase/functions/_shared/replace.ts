@@ -1,8 +1,7 @@
 import { render, type State } from "./checklist.ts";
 import { hasPhotoCoverage } from "./recipe-photo.ts";
-import { geminiGenerator } from "./gemini.ts";
-import { planDay } from "./day-store.ts";
-import { planWeek } from "./week.ts";
+import { publishedMenu } from "./ica-recipes.ts";
+import { publishedReplacement } from "./published-week.ts";
 import { freshCatalog } from "./week-store.ts";
 import { rpc } from "./rpc.ts";
 import type { Profile } from "./profile.ts";
@@ -50,8 +49,14 @@ export async function replaceShopping(chat: number, job: ShoppingJob) {
     p_catalog: result.change ? pricing.catalog : null,
   });
   if (saved) return { text: result.text };
-  const stale = { text: "The plan or stock changed. Open /shopping and try again." };
-  await rpc("save_review", { p_id: job.id, p_lease: job.lease, p_review: stale });
+  const stale = {
+    text: "The plan or stock changed. Open /shopping and try again.",
+  };
+  await rpc("save_review", {
+    p_id: job.id,
+    p_lease: job.lease,
+    p_review: stale,
+  });
   return stale;
 }
 export async function replaceMeal(chat: number, state: State, action: string) {
@@ -59,9 +64,15 @@ export async function replaceMeal(chat: number, state: State, action: string) {
   const day = Number(d), index = Number(i);
   const original = state.plan.meals[day]?.[index];
   if (!original) return [{ text: "Open /week to choose a current meal." }];
-  const snapshot = await rpc("week_stock", { p_chat: chat, p_start: state.plan.start });
+  const snapshot = await rpc("week_stock", {
+    p_chat: chat,
+    p_start: state.plan.start,
+  });
   const profile = await rpc("pilot_profile", { p_chat: chat }) as Profile;
-  const history = await rpc("meal_history", { p_chat: chat, p_start: state.plan.start });
+  const history = await rpc("meal_history", {
+    p_chat: chat,
+    p_start: state.plan.start,
+  });
   const easy = action.startsWith("easy:");
   if (snapshot.spentOre > profile.budgetSek * 100) {
     return [{
@@ -71,7 +82,9 @@ export async function replaceMeal(chat: number, state: State, action: string) {
   const now = new Date().toISOString();
   const context: ShoppingContext = {
     now,
-    shoppingDate: new Intl.DateTimeFormat("sv-SE", { timeZone: profile.timezone }).format(
+    shoppingDate: new Intl.DateTimeFormat("sv-SE", {
+      timeZone: profile.timezone,
+    }).format(
       new Date(now),
     ),
     channel: "store",
@@ -80,58 +93,35 @@ export async function replaceMeal(chat: number, state: State, action: string) {
   };
   const pricing = await freshCatalog(chat, context);
   const { catalog } = pricing;
-  const generate = geminiGenerator(
-    Deno.env.get("GEMINI_API_KEY") ?? "",
-    Deno.env.get("GEMINI_MODEL") ?? "",
-  );
-  const result = await planDay(
-    chat,
-    "replace:" + action + ":" + snapshot.revision,
+  const input = {
+    ...history,
+    start: state.plan.start,
     profile,
     catalog,
-    (prompt) =>
-      generate(
-        JSON.stringify({
-          request: JSON.parse(prompt),
-          replace: original,
-          feedback: history.feedback,
-          simpler: easy
-            ? "Use fewer steps and less active cooking time than the original."
-            : undefined,
-          avoid: state.plan.meals.flat().map((m) => m.title),
-        }),
-      ),
+    context: pricing.context,
+    stock: snapshot.stock,
+    sunday: snapshot.sunday,
+    spentOre: snapshot.spentOre,
+  };
+  const recipes = await publishedMenu(input);
+  const plan = publishedReplacement(
+    input,
+    state.plan.meals,
+    day,
+    index,
+    recipes,
+    easy,
   );
-  if (result.status !== "ready") {
-    return [{ text: "I couldn't find a replacement. Your plan is still available in /week." }];
-  }
-  const candidate = result.meals[index];
-  if (
-    !candidate || candidate.title === original.title ||
-    easy && candidate.minutes >= original.minutes
-  ) {
-    return [{ text: "Try a different meal or keep your current plan." }];
-  }
-  const days = structuredClone(state.plan.meals);
-  days[day]![index] = candidate;
-  let plan;
-  try {
-    plan = planWeek({
-      ...history,
-      start: state.plan.start,
-      profile,
-      days,
-      catalog,
-      context: pricing.context,
-      stock: snapshot.stock,
-      sunday: snapshot.sunday,
-      spentOre: snapshot.spentOre,
-    });
-  } catch {
-    return [{ text: "That replacement did not fit the plan. Try another meal." }];
+  if (!plan) {
+    return [{
+      text:
+        "I couldn't find another published recipe with a photo that fits your plan. Open /week to keep the current meal.",
+    }];
   }
   if (!hasPhotoCoverage(plan.meals, catalog)) {
-    return [{ text: "I couldn't find a matching photo for that replacement. Try another meal." }];
+    return [{
+      text: "I couldn't find a matching photo for that replacement. Try another meal.",
+    }];
   }
   const version = await rpc("propose_week", {
     p_chat: chat,

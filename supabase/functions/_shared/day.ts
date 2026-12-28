@@ -6,6 +6,7 @@ import {
   portion,
 } from "./nutrition.ts";
 import { type Macros, planningPriorities, type Profile } from "./profile.ts";
+import { type RecipeSource, validSource } from "./published.ts";
 export type Ingredient = NutritionRecord & {
   tags: string[];
   proteinGroup?: string;
@@ -13,6 +14,7 @@ export type Ingredient = NutritionRecord & {
   pack?: { regularOre?: number | null };
 };
 export type Recipe = {
+  source?: RecipeSource;
   meal: string;
   method?: string;
   style?: string;
@@ -94,12 +96,14 @@ export function evaluateDay(
     const r = input.find((x: Recipe) => x?.meal === meal) as Recipe;
     if (
       !r || !present(r.title) || !present(r.cuisine) ||
+      r.source !== undefined && !validSource(r.source) ||
+      r.source?.labels && r.source.labels.length !== r.ingredients?.length ||
       r.method !== undefined && !present(r.method) ||
       r.style !== undefined && !present(r.style) ||
       !Array.isArray(r.ingredients) ||
       !r.ingredients.length ||
       !Array.isArray(r.equipment) || r.equipment.some((x) => !profile.equipment.includes(x)) ||
-      !Array.isArray(r.steps) || r.steps.length < 3 || r.steps.length > 5
+      !Array.isArray(r.steps) || r.steps.length < (r.source ? 1 : 3) || r.steps.length > 5
     ) throw Error("Invalid " + meal);
     const minutes = r.steps.reduce((sum, s) => {
       if (
@@ -110,7 +114,9 @@ export function evaluateDay(
       }
       return sum + s.minutes;
     }, 0);
-    const instructions = [r.title, ...r.steps.map((s) => s.text)].join(" ")
+    const instructions = [r.title, ...r.source?.labels ?? [], ...r.steps.map((s) => s.text)].join(
+      " ",
+    )
       .toLowerCase();
     if (
       profile.exclusions.some((x) => instructions.includes(x.toLowerCase()))
@@ -140,6 +146,7 @@ export function evaluateDay(
     return {
       meal,
       title: r.title,
+      ...(r.source ? { source: r.source } : {}),
       cuisine: r.cuisine,
       method: r.method,
       style: r.style,

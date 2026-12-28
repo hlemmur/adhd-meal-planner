@@ -14,7 +14,7 @@ Launch with **ICA Kvantum BEA Livsmedel only**, maintenance nutrition goals, and
 
 **Plan from current facts.** Combine the private profile, recent meals, long-term preferences, usable inventory, confirmed spending and dated ICA prices for the upcoming week. Keep Sunday’s remaining meals and their ingredients reserved.
 
-**Choose dishes before fitting portions.** Gemini Flash proposes culinary concepts. The planner verifies ingredients, fits portions and compares complete weekly baskets. Gemini writes the selected recipes. The planner validates the result and repairs affected dishes while preserving valid choices.
+**Start from published recipes.** Select an original dish with its own photo, ingredients, method, timing and source link. Verify the publisher’s record and use a reviewed translation. Skip changed recipes and missing or inaccessible photos. Scale a serving as a whole and compare complete baskets using the verified catalog. Keep accepted historical plans readable.
 
 **Keep one consistent week.** Use the existing Supabase records, nutrition calculations, pack pricing and Telegram workflow. Link the proposed menu, shopping list, stock reservations and exceptions to one version. Only the accepted version drives reminders. Keep profile values private and use synthetic examples here.
 
@@ -50,7 +50,7 @@ Support `/today`, `/week`, `/shopping`, `/inventory`, `/pause`, `/resume` and co
 
 ### Recipes and feedback
 
-Send each recipe with a descriptive title, a reference photo, total elapsed time, estimated calories and protein, portions, a separate ingredient list and 3–5 numbered steps. Show the cuisine once. Keep regional names for signature dishes. Write heat settings in the instructions and display the total time once. Use spoons for oil, familiar pieces for produce and grams or millilitres for other ingredients. Keep exact weights, volumes and step durations for calculations. Include all ingredients named in the title, including seasonings, oils and sauces. Preserve the full recipe if a photo fails.
+Send each recipe with a descriptive title, its original photo, total elapsed time, estimated calories, protein, fat and carbs, portions, a separate ingredient list and numbered steps. Show the cuisine once. Keep regional names for signature dishes. Write heat settings in the instructions and display the total time once. Use spoons for oil, familiar pieces for produce and grams or millilitres for other ingredients. Retain the source’s cooking cues. Include all ingredients named in the title, including seasonings, oils and sauces. Link the original page with the word “source”. Retry failed photo delivery for published recipes.
 
 Place **❤️ Like** and **✅ Done** side by side on every recipe. Keep **Start**, **Snooze**, **Swap** and **Skip** available for meal actions. Use inline buttons as the primary controls. Accept short replies such as “lunch done” or “liked the sauce”. Ask which meal only when ambiguous. Native reactions are optional for a future integration. Telegram requires explicit subscription and administrator status for reaction updates, and its standard reaction list lacks ✅. See the [Bot API](https://core.telegram.org/bots/api#update).
 
@@ -140,9 +140,9 @@ Keep identical meals out of the week. Prefer different main proteins within a da
 
 Compare dish identity and protein separately. Check the cooking method, main components and serving style so a new title or garnish alone cannot disguise a repeat. Compare a reuse option with the best valid alternative. Record the benefit and test the Sunday to Monday boundary as well as swaps.
 
-Have Gemini suggest compact dishes from eligible foods. Include previously liked recipes when appropriate. Keep the flavour components in realistic ranges, then fit portions of the main ingredients to the remaining nutrient targets. Price whole packs across the week. Write timed steps only for selected meals. Repair a single dish when it loses a defining component.
+Select among eligible published dishes. Use history, preparation, preferences and ingredient availability to rank or exclude dishes. Price whole packs across the week. Replace a dish with another verified source if an ingredient becomes unavailable. Revalidate the whole basket before proposing the change.
 
-For lunch and dinner, favour a main, vegetables and a sauce or contrasting garnish. Prefer seasonal ingredients and fresh daily cooking. Track active work separately from waiting. Use three to five timed steps. Offer a low-energy alternative with less active effort. Default cooking target is 25 minutes. Suggested tier targets for cuisine families, dish formats, dominant flavours and methods are 4/3/2, 7/5/4, 6/5/4 and 5/4/3 respectively.
+For lunch and dinner, favour a main, vegetables and a sauce or contrasting garnish. Prefer seasonal ingredients and fresh daily cooking. Track active work separately from waiting. Use concise numbered instructions that preserve the published method. Offer a low-energy alternative with less active effort. Default cooking target is 25 minutes. Suggested tier targets for cuisine families, dish formats, dominant flavours and methods are 4/3/2, 7/5/4, 6/5/4 and 5/4/3 respectively.
 
 ### Priority and fallback rules
 
@@ -184,7 +184,7 @@ The pilot provides a **budget-checked estimated cart**, not guaranteed checkout 
 
 ### Dynamic ingredient discovery
 
-Gemini can propose ingredients beyond the current catalog. Resolve each candidate against nutrition and store evidence. Retain verified records for reuse and refresh time-sensitive facts before planning.
+Published recipes may require ingredients beyond the current catalog. Resolve each candidate against nutrition and store evidence. Retain verified records for reuse and refresh time-sensitive facts before planning.
 
 Keep pending discoveries separate from validated catalog rows. Resolve the food identity, allergens, preparation state, unit and nutrition first. Deduct confirmed usable stock, then price only the missing quantity in full packs. Keep the product mapping separate from dated price observations. An absent offer says nothing about stock. Never use a model-generated price.
 
@@ -222,7 +222,7 @@ The webhook authenticates Telegram requests, deduplicates updates, persists work
 
 Persist planning stages:
 
-**Load profile → snapshot inputs → propose dishes → resolve products → fit portions → compare baskets → write selected recipes → validate → repair → publish → deliver.**
+**Load profile → snapshot inputs → resolve products → verify source and photo → scale servings → compare baskets → validate → publish → deliver.**
 
 Bound model calls separately from the two suggested local repairs per tier. Save progress between stages so timeouts do not restart the whole workflow.
 
