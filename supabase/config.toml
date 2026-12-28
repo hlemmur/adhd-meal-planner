@@ -64,6 +64,7 @@ verify_jwt = false
 
 [functions.telegram-worker]
 verify_jwt = false
+static_files = ["./functions/telegram-worker/photos/*.jpg"]
 
 [functions.bea-refresh]
 verify_jwt = false
