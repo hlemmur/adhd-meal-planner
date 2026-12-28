@@ -16,9 +16,9 @@ the [human review](human-review.md). Day refusals and receipt checks use fixed
 inputs. Only feasible day and week generation calls the model.
 
 The minimum is 23 calls (three day cases and two requests for each of ten weeks).
-Allow extra calls for repairs and alternate baskets only within verified free quota.
+Allow extra calls for repairs and alternate baskets only within the approved allowance.
 The runner is serial. Each invocation respects the configured cap. Run it again
-when free quota is available to resume a pending batch with the same model and
+when quota or a paid allowance is available to resume a pending batch with the same model and
 prompt version. Partial runs cannot pass. The final report includes cumulative calls.
 Use `npm run eval:live -- --new-run` to start a fresh run after changing the prompt.
 Offline results go to `offline.json`. Live results go to `latest.json`.

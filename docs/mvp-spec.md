@@ -277,7 +277,7 @@ Use one focused branch per implementation slice, run relevant checks, and commit
 
 - RCD-168: 20 fixed synthetic cases; explicit quota-bounded live Gemini runner, offline deterministic scorers, reports with model/prompt/case IDs, timings and validator outcomes.
 - Weekly evaluation: five representative weekly profiles, two runs each; every published output passes hard constraints; at least 80% of feasible runs publish, infeasible cases fail honestly.
-- Human 1–5 anchored review of clarity, likely appeal, flavour/texture variation and effort; each dimension averages at least 4. Automated scores do not prove taste.
+- Human 1–5 anchored review of clarity, likely appeal, flavour/texture variation and effort. For the pilot, rate all meals from one or two complete days in a published week and record the sample scope. Each dimension averages at least 4. Automated scores do not prove taste.
 - Include synthetic receipt extraction cases with expected line items, discounts, ambiguous quantities and totals. Check that uncertain results require review before any purchase is recorded. No real user data in fixtures or reports. Ordinary CI never calls live integrations.
 
 Compare the same store and stock with different taste profiles. A preference change should alter ingredients or technique. Check that renaming products preserves the arithmetic, a garnish change cannot disguise a repeat and an unfamiliar cuisine can win on taste.

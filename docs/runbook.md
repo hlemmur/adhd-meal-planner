@@ -23,7 +23,7 @@ Check that a usable pack or confirmed stock covers each required ingredient.
 
 ## Live evaluation
 
-Confirm the pinned Flash model and remaining free calls in AI Studio. Set
+Confirm the pinned Flash model and remaining free calls or approved paid allowance. Set
 `EVAL_CONCURRENCY=1` and an explicit `EVAL_MAX_MODEL_CALLS` within the verified
 allowance. A fresh run needs at least 23 calls. Repairs may require more.
 Run `npm run config:check -- eval`, then `npm run eval:live` only with approval.
@@ -38,8 +38,8 @@ wait, for that attempt. Compare with 2,000 ms CPU and 150,000 ms lifetime.
 These measurements exclude hosted startup, database access and Telegram
 delivery. Check the actual Edge Function timings separately.
 
-Have a human review each published recipe using the [rubric](../evals/human-review.md).
-Record scores privately under the matching run ID and run `npm run eval:review`.
+Have a human review one or two complete days using the [rubric](../evals/human-review.md).
+Record scores privately under the matching run ID and run `npm run eval:review -- --sample`.
 The review revalidates the saved recipes and requires an average of at least
 four in each dimension. Keep the report and scores private.
 

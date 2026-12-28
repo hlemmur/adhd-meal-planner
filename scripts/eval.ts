@@ -1,6 +1,6 @@
 import { promptVersion } from "../evals/cases.ts";
 import type { Batch } from "./eval-live.ts";
-import { runEval, summarize } from "../evals/score.ts";
+import { reviewLive, runEval, summarize } from "../evals/score.ts";
 import { validateConfiguration } from "../supabase/functions/_shared/config.ts";
 
 const review = Deno.args.includes("--review");
@@ -8,13 +8,14 @@ const live = Deno.args.includes("--live") || review;
 const path = "evals/results/latest.json";
 if (review) {
   const saved = JSON.parse(await Deno.readTextFile(path));
-  const ratings = JSON.parse(await Deno.readTextFile("evals/results/human-review.json"));
-  if (
-    !saved.live || !saved.recipes || saved.pending || saved.promptVersion !== promptVersion ||
-    !saved.runId ||
-    ratings.runId !== saved.runId
-  ) throw Error("Review does not match the live evaluation");
-  const report = summarize(saved, ratings.scores, true, saved.model, Date.now());
+  const sample = Deno.args.includes("--sample");
+  const filename = sample ? "two-day-review.json" : "human-review.json";
+  const ratings = JSON.parse(await Deno.readTextFile("evals/results/" + filename));
+  if (sample !== (ratings.caseId !== undefined || ratings.days !== undefined)) {
+    throw Error("Review scope does not match the selected mode");
+  }
+  const report = reviewLive(saved, ratings);
+  if (report.reason) throw Error(report.reason);
   await Deno.writeTextFile(
     path,
     JSON.stringify(
@@ -23,13 +24,13 @@ if (review) {
         pass: report.pass,
         hardPass: report.hardPass,
         human: report.human,
-        reason: report.reason,
+        reason: report.pass ? undefined : "Human review or automated checks failed",
       },
       null,
       2,
     ),
   );
-  console.log(report.pass ? "Eval pass" : "Eval non-pass");
+  console.log(report.pass ? "Eval pass" : "Eval non-pass", report.human);
   Deno.exit(report.pass ? 0 : 1);
 }
 const env = live ? Deno.env.toObject() : {};
