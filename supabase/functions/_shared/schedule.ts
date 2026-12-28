@@ -1,5 +1,6 @@
 import { type Message, render, type State } from "./checklist.ts";
 import { reply } from "../telegram/worker.ts";
+import { recipeTitle } from "./recipe.ts";
 type Job = {
   event: string;
   slot: string;
@@ -63,5 +64,5 @@ function scheduledMessages(job: Job): Message[] {
     text: "Open recipe",
     callback_data: "recipe:" + day + ":" + index + ":" + state.version,
   }]);
-  return [{ text: "Time for " + slot + " · " + recipe.title, reply_markup: actions }];
+  return [{ text: "Time for " + slot + " · " + recipeTitle(recipe), reply_markup: actions }];
 }

@@ -1,13 +1,12 @@
 import type { planWeek } from "./week.ts";
 import type { CatalogIdentity } from "./catalog.ts";
+import { type DisplayRecipe, recipeText, recipeTitle } from "./recipe.ts";
 type Plan = ReturnType<typeof planWeek>;
 type Line = Pick<Plan["cart"][number], "id" | "ore" | "packs" | "estimated" | "stock"> & {
   bundles?: number;
   pack: Pick<Plan["cart"][number]["pack"], "name" | "packSize" | "unit" | "category" | "validTo">;
 };
-type Recipe =
-  & Pick<Plan["meals"][number][number], "meal" | "title" | "minutes" | "steps" | "ingredients">
-  & { nutrition: { kcal: number; protein: number }; photo?: string };
+type Recipe = DisplayRecipe & { photo?: string };
 export type State = {
   version: number;
   checked: string[];
@@ -64,7 +63,10 @@ export function render(
         m,
         i,
       ) => [
-        button((d + 1) + " · " + m.meal + " · " + m.title.slice(0, 40), "change:" + d + ":" + i),
+        button(
+          (d + 1) + " · " + m.meal + " · " + recipeTitle(m).slice(0, 40),
+          "change:" + d + ":" + i,
+        ),
       ])
     );
     return [{
@@ -79,7 +81,7 @@ export function render(
     const reasons = [...new Set(notes.map((note) => note.reason))].slice(0, 3);
     const summary = plan.meals.map((meals, i) =>
       ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i] + " · " +
-      meals.map((m) => m.title).join(" / ")
+      meals.map(recipeTitle).join(" / ")
     ).join("\n");
     result.push(
       ...split(
@@ -99,19 +101,9 @@ export function render(
     for (const [index, m] of (plan.meals[day] ?? []).entries()) {
       if (slot && slot !== m.meal) continue;
       if (m.photo) result.push({ photo: m.photo });
-      const ingredients = m.ingredients.map((i) => {
-        const item = catalog.find((c) => c.id === i.id);
-        if (!item) throw Error("Missing ingredient");
-        return "• " + item.name + " " + i.amount + " " + item.unit;
-      }).join("\n");
-      const steps = m.steps.map((s, i) =>
-        i + 1 + ". " + s.text + " · " + s.heat + " · " + s.minutes + " min"
-      ).join("\n");
       result.push(
         ...split(
-          m.meal + " · " + m.title + "\n" + m.minutes + " min · ~" + Math.round(m.nutrition.kcal) +
-            " kcal · " + Math.round(m.nutrition.protein) + " g protein\n1 portion\n" + ingredients +
-            "\n\n" + steps,
+          recipeText(m, catalog),
           {
             inline_keyboard: [
               [
