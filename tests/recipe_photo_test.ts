@@ -2,10 +2,83 @@ import { render } from "../supabase/functions/_shared/checklist.ts";
 import { sendTelegram } from "../supabase/functions/telegram-worker/send.ts";
 import { weeklyProfiles } from "../evals/cases.ts";
 import { chooseWeek } from "../supabase/functions/_shared/week.ts";
+import { generateConceptWeek } from "../supabase/functions/_shared/layout.ts";
+import { shoppingSubstitution } from "../supabase/functions/_shared/shopping.ts";
 
 const entry = weeklyProfiles[0]!;
 const plan = chooseWeek(entry, [entry.days]);
 const state = { version: 3, checked: [], catalog: entry.catalog, plan };
+
+Deno.test("a concept without a serving photo is repaired before prose or refused", async () => {
+  const input = structuredClone(entry);
+  const rice = input.catalog.find((p) => p.id === "rice")!;
+  input.catalog.push({ ...rice, id: "sorghum", name: "Sorghum" });
+  const concepts = plan.meals.flat().map((meal, index) => ({
+    ...meal,
+    index,
+    method: "stir fry",
+    style: "bowl",
+    flavour: "citrus",
+    texture: "crisp",
+    ingredients: meal.ingredients.map((item, i) => ({
+      ...item,
+      role: ["base", "main", "vegetable", "pantry"][i],
+    })),
+  }));
+  const drafts = structuredClone(concepts);
+  drafts[0]!.ingredients[0]!.id = "sorghum";
+  for (const fix of [false, true]) {
+    let repairs = 0;
+    let prose = 0;
+    const result = await generateConceptWeek(input, (prompt) => {
+      const request = JSON.parse(prompt);
+      if (request.repair) {
+        repairs++;
+        if (
+          request.concepts.length !== 1 || request.concepts[0].index !== 0 ||
+          !request.repair.conflicts[0].missingPhoto || !request.photoIngredients.includes("rice")
+        ) throw Error("missing photo constraints");
+        return Promise.resolve(JSON.stringify([fix ? concepts[0] : drafts[0]]));
+      }
+      if (request.concepts) return Promise.resolve(JSON.stringify(drafts));
+      prose++;
+      return Promise.resolve(JSON.stringify(request.weeklyRecipes.map(
+        (meal: { index: number; ingredients: { name: string }[] }) => ({
+          index: meal.index,
+          title: "Meal " + meal.index,
+          cuisine: "home",
+          equipment: [],
+          steps: [{ text: "Prep", heat: "off", minutes: 1 }, {
+            text: "Cook " + meal.ingredients.map((i) => i.name).join(" "),
+            heat: "low",
+            minutes: 5,
+          }, { text: "Serve", heat: "off", minutes: 1 }],
+        }),
+      )));
+    });
+    if (
+      fix
+        ? result.status !== "ready" || repairs !== 1 || prose !== 1
+        : result.status !== "failed" || repairs !== 2 || prose !== 0
+    ) throw Error("uncovered meal reached recipe writing");
+  }
+});
+
+Deno.test("shopping swaps cannot remove the only photo match", () => {
+  const input = structuredClone(entry);
+  const rice = input.catalog.find((p) => p.id === "rice")!;
+  input.catalog.push({
+    ...rice,
+    id: "sorghum",
+    name: "Sorghum",
+    pack: { ...rice.pack!, regularOre: 100 },
+  });
+  const result = shoppingSubstitution(
+    { input, state, date: input.context.shoppingDate },
+    "Replace rice with sorghum",
+  );
+  if (result.change) throw Error("uncovered swap");
+});
 
 Deno.test("daily and on-demand recipe cards include local photographs and source credits", async () => {
   const all = plan.meals.flatMap((_, day) => render(state, "today", day));

@@ -4,11 +4,14 @@ import credits from "./photo-credits.json" with { type: "json" };
 
 export type ReferencePhoto = typeof credits[keyof typeof credits];
 
-export function referencePhoto(recipe: DisplayRecipe, catalog: CatalogIdentity[]) {
+export function referencePhoto(
+  recipe: Pick<DisplayRecipe, "ingredients">,
+  catalog: CatalogIdentity[],
+) {
   const ingredients = recipe.ingredients.map(({ id }) =>
     catalog.find((item) => item.id === id)?.name ?? id
   ).join(" ").toLowerCase();
-  const fish = /fish|pangasius|cod|torsk|salmon|lax/.test(ingredients);
+  const fish = /fish|pangasius|cod|torsk|salmon|lax|pollock|\bsej\b/.test(ingredients);
   const chickpeas = /chickpea|kikärt/.test(ingredients);
   if (/\b(oats?|grain|havre\w*)\b/.test(ingredients)) return credits.oats;
   if (/couscous/.test(ingredients)) return credits.couscous;
@@ -28,4 +31,11 @@ export function referencePhoto(recipe: DisplayRecipe, catalog: CatalogIdentity[]
     return credits["rice-vegetables"];
   }
   if (chickpeas) return credits["rice-chickpeas"];
+}
+
+export function hasPhotoCoverage(
+  meals: Pick<DisplayRecipe, "ingredients">[][],
+  catalog: CatalogIdentity[],
+) {
+  return meals.every((day) => day.every((meal) => referencePhoto(meal, catalog)));
 }

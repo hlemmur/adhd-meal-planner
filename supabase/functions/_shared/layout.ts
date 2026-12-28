@@ -11,6 +11,7 @@ import {
   signature,
 } from "./day.ts";
 import { nutritionTargets } from "./nutrition.ts";
+import { hasPhotoCoverage, referencePhoto } from "./recipe-photo.ts";
 import {
   assumedPantry,
   chooseWeek,
@@ -382,7 +383,7 @@ export async function writeWeek(
   }
   return { status: "failed" as const, reason };
 }
-function rotationConflicts(
+function conceptConflicts(
   input: Omit<WeekInput, "days">,
   layout: { concept: Concept }[][],
 ) {
@@ -399,12 +400,13 @@ function rotationConflicts(
     const neighbours = [...prior, ...meals.slice(start, index)].filter((m) => !invalid.has(m));
     const groups = neighbours.map((m) => mainProtein(m, input.catalog));
     const protein = mainProtein(concept, input.catalog);
-    const repeated = protein && groups.includes(protein);
+    const repeated = !input.proteinAlternatives?.length && protein && groups.includes(protein);
+    const missingPhoto = !referencePhoto(concept, input.catalog);
     const last = index ? meals[index - 1] : previous.at(-1);
     const duplicate = used.has(dishIdentity(concept));
     const sameMain = last && !invalid.has(last) &&
       mainIngredient(last) === mainIngredient(concept);
-    if (duplicate || sameMain || repeated) {
+    if (duplicate || sameMain || repeated || missingPhoto) {
       invalid.add(concept);
       const adjacent = [...neighbours, ...meals.slice(index + 1, start + slots * 2)];
       conflicts.push({
@@ -415,6 +417,7 @@ function rotationConflicts(
         ],
         avoidMain: [last, meals[index + 1]].filter((m) => m !== undefined).map(mainIngredient),
         duplicate,
+        missingPhoto,
       });
     } else used.add(dishIdentity(concept));
   }
@@ -461,7 +464,16 @@ export async function generateConceptWeek(
     })),
   };
   try {
-    const output = checkpoint.previous ?? JSON.parse(await generate(JSON.stringify(prompt)));
+    const photoIngredients = prompt.ingredients.filter(({ id }) =>
+      referencePhoto({ ingredients: [{ id, amount: 1 }] }, input.catalog)
+    ).map(({ id }) => id);
+    const output = checkpoint.previous ?? JSON.parse(
+      await generate(JSON.stringify({
+        ...prompt,
+        photoIngredients,
+        photoRule: "Include at least one of the listed photoIngredients in each dish.",
+      })),
+    );
     if (!Array.isArray(output) || output.length !== prompt.concepts.length) {
       throw Error("Missing concepts");
     }
@@ -488,17 +500,18 @@ export async function generateConceptWeek(
         }))
       );
     let layout = build(output);
-    if (!checkpoint.previous && !input.proteinAlternatives?.length) {
+    if (!checkpoint.previous) {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const conflicts = rotationConflicts(input, layout);
+        const conflicts = conceptConflicts(input, layout);
         if (!conflicts.length) break;
         const response = await generate(JSON.stringify({
           ...prompt,
+          photoIngredients,
           concepts: conflicts.map(({ index }) => prompt.concepts[index]),
           repair: {
             criterion: "rotation",
             reason:
-              "Replace only the listed slots. Change repeated dishes and avoid the listed protein groups and largest ingredients for each index.",
+              "Replace only the listed slots. Change repeated dishes and avoid the listed protein groups and largest ingredients for each index. Include a photoIngredient in each replacement.",
             conflicts,
             existing: layout.flat().map(({ concept }, index) => ({
               index,
@@ -515,7 +528,7 @@ export async function generateConceptWeek(
           const proposed = [...output];
           for (const [i, { index }] of conflicts.entries()) proposed[index] = replacements[i];
           const next = build(proposed);
-          if (rotationConflicts(input, next).length >= conflicts.length) continue;
+          if (conceptConflicts(input, next).length >= conflicts.length) continue;
           layout = next;
           output.splice(0, output.length, ...proposed);
         } catch {
@@ -523,6 +536,7 @@ export async function generateConceptWeek(
         }
       }
     }
+    if (!hasPhotoCoverage(layout, input.catalog)) throw Error("No matching recipe photo");
     let preferred: ReturnType<typeof chooseWeek> | undefined;
     let overBudget: OverBudgetError | undefined;
     try {
@@ -573,6 +587,7 @@ export async function generateConceptWeek(
           const proposed = [...output];
           proposed[index] = replacements[0];
           const next = build(proposed);
+          if (!hasPhotoCoverage(next, input.catalog)) continue;
           const selected = chooseWeek(input, [preview(layout), preview(next)]);
           if (!preferred || JSON.stringify(selected.meals) !== JSON.stringify(preferred.meals)) {
             layout = next;

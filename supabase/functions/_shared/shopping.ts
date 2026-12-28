@@ -1,4 +1,5 @@
 import { matchIngredient } from "./catalog.ts";
+import { hasPhotoCoverage } from "./recipe-photo.ts";
 import type { State } from "./checklist.ts";
 import { chooseWeek, OverBudgetError, type Product, type WeekInput } from "./week.ts";
 
@@ -104,7 +105,9 @@ export function shoppingSubstitution(
     if (!changed.length) continue;
     try {
       const plan = chooseWeek(current, [days]);
-      if (plan.shortfall || plan.cartOre >= cost) continue;
+      if (plan.shortfall || plan.cartOre >= cost || !hasPhotoCoverage(plan.meals, input.catalog)) {
+        continue;
+      }
       const delta = plan.cartOre - cart.reduce((total, line) => total + line.ore, 0);
       const summary = to.name + " · " + Math.round(amount * 10) / 10 + " " + to.unit + " for " +
         changed.length + " meals. Cart " + (delta >= 0 ? "+" : "") + (delta / 100).toFixed(2) +

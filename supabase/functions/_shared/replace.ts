@@ -1,4 +1,5 @@
 import { render, type State } from "./checklist.ts";
+import { hasPhotoCoverage } from "./recipe-photo.ts";
 import { geminiGenerator } from "./gemini.ts";
 import { planDay } from "./day-store.ts";
 import { planWeek } from "./week.ts";
@@ -128,6 +129,9 @@ export async function replaceMeal(chat: number, state: State, action: string) {
     });
   } catch {
     return [{ text: "That replacement did not fit the plan. Try another meal." }];
+  }
+  if (!hasPhotoCoverage(plan.meals, catalog)) {
+    return [{ text: "I couldn't find a matching photo for that replacement. Try another meal." }];
   }
   const version = await rpc("propose_week", {
     p_chat: chat,
