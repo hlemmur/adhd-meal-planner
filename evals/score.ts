@@ -1,4 +1,5 @@
-import { validateDay } from "../supabase/functions/_shared/day.ts";
+import { checkedDay } from "../supabase/functions/_shared/day.ts";
+import { scoreProposal } from "./evidence.ts";
 import { reviewReceipt } from "../supabase/functions/_shared/receipt.ts";
 import { chooseWeek } from "../supabase/functions/_shared/week.ts";
 import { validateConfiguration } from "../supabase/functions/_shared/config.ts";
@@ -20,16 +21,20 @@ export type Score = {
   published: boolean;
   reason?: string;
   deferred?: boolean;
+  day?: Omit<ReturnType<typeof checkedDay>, "recipes">;
+  proposal?: ReturnType<typeof scoreProposal>;
+  cpuMs?: number;
   ms: number;
 };
 export function scoreDayCase(entry: DayCase): Score {
   const started = Date.now();
   try {
-    validateDay(entry.output, entry.profile, entry.catalog);
+    const { daily, meals } = checkedDay(entry.output, entry.profile, entry.catalog);
     return {
       id: entry.id,
       kind: "success",
       outcome: entry.expect === "success" ? "pass" : "fail",
+      day: { daily, meals },
       published: true,
       ms: Date.now() - started,
     };
@@ -47,11 +52,12 @@ export function scoreDayCase(entry: DayCase): Score {
 export function scoreWeeklyCase(entry: WeeklyCase): Score {
   const started = Date.now();
   try {
-    chooseWeek(entry, [entry.days]);
+    const plan = chooseWeek(entry, [entry.days]);
     return {
       id: entry.id,
       kind: "success",
       outcome: entry.feasible ? "pass" : "fail",
+      proposal: scoreProposal(entry, plan),
       published: true,
       ms: Date.now() - started,
     };
@@ -108,7 +114,12 @@ export function runEval(options: {
   const started = Date.now();
   const issues = options.live ? validateConfiguration("eval", env) : [];
   const days = options.live ? [] : dayCases.map(scoreDayCase);
-  const weeks = options.live ? [] : [...weeklyProfiles, ...refusalCases].map(scoreWeeklyCase);
+  const weeks = options.live ? [] : [
+    ...weeklyProfiles.flatMap((entry) =>
+      [1, 2].map((run) => scoreWeeklyCase({ ...entry, id: entry.id + ":" + run }))
+    ),
+    ...refusalCases.map(scoreWeeklyCase),
+  ];
   return summarize(
     { days, weeks },
     options.human,
@@ -139,7 +150,7 @@ export function summarize(
     human.pass &&= published.every((r) => Array.isArray(recipes[r.id])) &&
       count === ratings?.length;
   }
-  const feasibleIds = weeklyProfiles.flatMap((c) => live ? [c.id + ":1", c.id + ":2"] : [c.id]);
+  const feasibleIds = weeklyProfiles.flatMap((c) => [c.id + ":1", c.id + ":2"]);
   const feasible = weeks.filter((r) => feasibleIds.includes(r.id));
   const feasibleRate = feasible.filter((r) => r.published && r.outcome === "pass").length /
     feasibleIds.length;
@@ -148,9 +159,12 @@ export function summarize(
     expected.every((id) => weeks.some((r) => r.id === id)) &&
     days.length === dayCases.length && dayCases.every((c) => days.some((r) => r.id === c.id));
   const hardPass = complete && feasibleRate >= .8 &&
-    [...days, ...receipts].every((r) => r.outcome === "pass") &&
+    (!live || verifyPublished(rows, feasibleIds)) &&
+    days.every((r) => r.outcome === "pass" && (!r.published || r.day)) &&
+    receipts.every((r) => r.outcome === "pass") &&
     weeks.every((r) =>
-      !r.deferred && (r.outcome === "pass" || !r.published && feasibleIds.includes(r.id))
+      !r.deferred && (!r.published || r.proposal) &&
+      (r.outcome === "pass" || !r.published && feasibleIds.includes(r.id))
     );
   return {
     pass: !reason && hardPass && (!live && !ratings || human.pass),
@@ -163,6 +177,40 @@ export function summarize(
     receipts,
     human,
     feasibleRate,
+    hardPass,
     ms: Date.now() - started,
   };
+}
+
+function verifyPublished(
+  rows: { days: Score[]; weeks: Score[]; recipes?: Record<string, unknown> },
+  feasibleIds: string[],
+) {
+  const recipes = rows.recipes ?? {};
+  const published = [...rows.days, ...rows.weeks].filter((r) => r.published);
+  if (Object.keys(recipes).length !== published.length) return false;
+  if (
+    !published.every((r) =>
+      r.kind === "success" && r.outcome === "pass" &&
+      Number.isFinite(r.cpuMs) && r.cpuMs! >= 0 && r.cpuMs! < 2000 &&
+      Number.isFinite(r.ms) && r.ms >= 0 && r.ms < 150000
+    )
+  ) return false;
+  for (const entry of dayCases) {
+    const row = rows.days.find((r) => r.id === entry.id)!;
+    if (row.published !== (entry.expect === "success")) return false;
+    if (!row.published) continue;
+    const checked = scoreDayCase({ ...entry, output: recipes[row.id] });
+    if (!checked.published || JSON.stringify(checked.day) !== JSON.stringify(row.day)) return false;
+  }
+  for (const row of rows.weeks.filter((r) => r.published)) {
+    const entry = weeklyProfiles[Math.floor(feasibleIds.indexOf(row.id) / 2)];
+    const days = recipes[row.id];
+    if (!entry || !Array.isArray(days)) return false;
+    const checked = scoreWeeklyCase({ ...entry, days });
+    if (!checked.published || JSON.stringify(checked.proposal) !== JSON.stringify(row.proposal)) {
+      return false;
+    }
+  }
+  return true;
 }

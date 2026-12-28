@@ -8,7 +8,8 @@ Keep fixed synthetic inputs in version control. Put generated reports in
 The runner must respect `EVAL_MAX_MODEL_CALLS` and `EVAL_CONCURRENCY`, report model
 and prompt versions, and distinguish safe rejection from successful generation.
 
-The five feasible weekly profiles each run twice. Two additional negative controls
+The five feasible weekly profiles each run twice. Offline runs replay the same
+fixture, while live runs generate each week independently. Two additional negative controls
 check an impossible budget and a duplicate dish. A successful live run requires
 at least eight valid weeks, no deferred calls, all day and receipt checks, and
 the [human review](human-review.md). Day refusals and receipt checks use fixed
@@ -21,3 +22,5 @@ when free quota is available to resume a pending batch with the same model and
 prompt version. Partial runs cannot pass. The final report includes cumulative calls.
 Use `npm run eval:live -- --new-run` to start a fresh run after changing the prompt.
 Offline results go to `offline.json`. Live results go to `latest.json`.
+See the [pilot runbook](../docs/runbook.md) for the automated evidence,
+timing limits and delivery checks.

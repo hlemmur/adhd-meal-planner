@@ -18,7 +18,13 @@ if (review) {
   await Deno.writeTextFile(
     path,
     JSON.stringify(
-      { ...saved, pass: report.pass, human: report.human, reason: report.reason },
+      {
+        ...saved,
+        pass: report.pass,
+        hardPass: report.hardPass,
+        human: report.human,
+        reason: report.reason,
+      },
       null,
       2,
     ),
@@ -31,12 +37,6 @@ if (live) {
   const issues = validateConfiguration("eval", env);
   if (issues.length) {
     console.log(JSON.stringify({ pass: false, reason: issues.join(", ") }));
-    Deno.exit(1);
-  }
-  const max = Number(env.EVAL_MAX_MODEL_CALLS ?? "40");
-  const concurrency = Number(env.EVAL_CONCURRENCY ?? "1");
-  if (!Number.isSafeInteger(max) || max < 1 || concurrency !== 1) {
-    console.log(JSON.stringify({ pass: false, reason: "Invalid eval bounds" }));
     Deno.exit(1);
   }
 }
@@ -62,12 +62,12 @@ if (live) {
     report.ms += previous?.ms ?? 0;
     report.reason = rows.pending
       ? "Paused at call or provider limit"
-      : report.feasibleRate < .8
-      ? "Weekly threshold missed"
+      : !report.hardPass
+      ? "Automated checks failed"
       : "Human review required";
-  } catch {
-    if (previous) throw Error("Live eval unavailable. Previous checkpoint retained.");
-    report.reason = "Live eval unavailable";
+  } catch (error) {
+    if (error instanceof Error && error.message === "Invalid eval bounds") throw error;
+    throw Error("Live eval unavailable. Previous report retained.");
   }
 }
 await Deno.mkdir("evals/results", { recursive: true });

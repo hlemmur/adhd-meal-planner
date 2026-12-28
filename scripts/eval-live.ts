@@ -1,3 +1,4 @@
+import { cpuUsage } from "node:process";
 import type { MealGenerator, Progress } from "../supabase/functions/_shared/day.ts";
 import { generateConceptWeek } from "../supabase/functions/_shared/layout.ts";
 import { dayCases, refusalCases, weeklyProfiles } from "../evals/cases.ts";
@@ -11,11 +12,24 @@ export type Batch = {
   pending?: Record<string, Progress>;
   calls: number;
 };
+function timer() {
+  const start = performance.now();
+  const cpu = cpuUsage();
+  return () => {
+    const { user, system } = cpuUsage(cpu);
+    return { ms: performance.now() - start, cpuMs: (user + system) / 1000 };
+  };
+}
+
 export async function runLiveEval(
   env: Record<string, string | undefined>,
   model?: MealGenerator,
   previous?: Batch,
 ) {
+  const max = Number(env.EVAL_MAX_MODEL_CALLS);
+  if (!Number.isSafeInteger(max) || max < 1 || Number(env.EVAL_CONCURRENCY ?? "1") !== 1) {
+    throw Error("Invalid eval bounds");
+  }
   const days = previous?.days ?? dayCases.filter((c) => c.expect === "refuse").map(scoreDayCase);
   const weeks = previous?.weeks ?? refusalCases.map(scoreWeeklyCase);
   const recipes = previous?.recipes ?? {};
@@ -33,7 +47,7 @@ export async function runLiveEval(
     return Promise.resolve();
   };
   const generate = boundedGenerator(
-    env,
+    max,
     model ??
       (await import("../supabase/functions/_shared/gemini.ts")).geminiGenerator(
         env.GEMINI_API_KEY ?? "",
@@ -43,7 +57,7 @@ export async function runLiveEval(
   );
   for (const entry of dayCases.filter((c) => c.expect === "success")) {
     if (days.some((r) => r.id === entry.id)) continue;
-    const started = Date.now();
+    const elapsed = timer();
     const result = await liveDay(
       entry.profile,
       entry.catalog,
@@ -54,23 +68,27 @@ export async function runLiveEval(
     );
     if (result.status === "deferred") return finish(true);
     pending = {};
-    if (result.status === "ready") recipes[entry.id] = result.meals;
-    days.push({
-      id: entry.id,
-      kind: result.status === "ready" ? "success" : "refuse",
-      outcome: result.status === "ready" ? "pass" : "fail",
-      published: result.status === "ready",
-      reason: result.status === "failed" ? result.reason : undefined,
-
-      ms: Date.now() - started,
-    });
+    if (result.status === "ready") {
+      const score = scoreDayCase({ ...entry, output: result.meals });
+      if (score.published) recipes[entry.id] = result.meals;
+      days.push({ ...score, ...elapsed() });
+    } else {
+      days.push({
+        id: entry.id,
+        kind: "refuse",
+        outcome: "fail",
+        published: false,
+        reason: result.reason,
+        ...elapsed(),
+      });
+    }
   }
 
   for (const entry of weeklyProfiles) {
     for (const run of [1, 2]) {
       const id = entry.id + ":" + run;
       if (weeks.some((r) => r.id === id)) continue;
-      const started = Date.now();
+      const elapsed = timer();
       const result = await generateConceptWeek(entry, generate, {
         previous: pending[id]?.recipe,
         save: (recipe) => save(id)({ attempt: 1, recipe }),
@@ -78,12 +96,9 @@ export async function runLiveEval(
       if (result.status === "deferred") return finish(true);
       pending = {};
       if (result.status === "ready") {
-        recipes[entry.id + ":" + run] = result.plan.meals;
-        weeks.push({
-          ...scoreWeeklyCase({ ...entry, days: result.plan.meals }),
-          id: entry.id + ":" + run,
-          ms: Date.now() - started,
-        });
+        const score = scoreWeeklyCase({ ...entry, id, days: result.plan.meals });
+        if (score.published) recipes[id] = result.plan.meals;
+        weeks.push({ ...score, ...elapsed() });
       } else {
         weeks.push({
           id: entry.id + ":" + run,
@@ -91,20 +106,18 @@ export async function runLiveEval(
           outcome: "fail",
           published: false,
           reason: result.reason,
-
-          ms: Date.now() - started,
+          ...elapsed(),
         });
       }
     }
   }
   return finish();
 }
-export function boundedGenerator(
-  env: Record<string, string | undefined>,
+function boundedGenerator(
+  max: number,
   generate: MealGenerator,
   onCall = () => {},
 ) {
-  const max = Number(env.EVAL_MAX_MODEL_CALLS ?? "40");
   let used = 0;
   return (prompt: string) => {
     const bound = boundReached(used, max);

@@ -3,6 +3,9 @@ import { generateDay, type Recipe } from "../supabase/functions/_shared/day.ts";
 import { runLiveEval } from "../scripts/eval-live.ts";
 import { dayCases, weeklyProfiles } from "../evals/cases.ts";
 import { summarize } from "../evals/score.ts";
+import { runSchedule } from "../supabase/functions/_shared/schedule.ts";
+import { chooseWeek } from "../supabase/functions/_shared/week.ts";
+import { render } from "../supabase/functions/_shared/checklist.ts";
 function mockModel() {
   let calls = 0;
   const model = (prompt: string) => {
@@ -65,6 +68,20 @@ Deno.test("bounded runs resume at the next unfinished case without replaying suc
     throw Error("replayed partial week");
   }
 });
+Deno.test("missing or invalid live bounds fail before any model calls", async () => {
+  const { model, count } = mockModel();
+  for (
+    const env of [
+      {},
+      { EVAL_MAX_MODEL_CALLS: "0" },
+      { EVAL_MAX_MODEL_CALLS: "1.5" },
+      { EVAL_MAX_MODEL_CALLS: "23", EVAL_CONCURRENCY: "2" },
+    ]
+  ) {
+    const refused = await runLiveEval(env, model).then(() => false, () => true);
+    if (!refused || count()) throw Error("unbounded live attempt");
+  }
+});
 Deno.test("quota exhaustion stops the batch immediately and preserves the partial result", async () => {
   let calls = 0;
   const result = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "40" }, () => {
@@ -84,6 +101,32 @@ Deno.test("full runner uses ten independent weekly runs and rejects incomplete o
   const rating = { clarity: 4, appeal: 4, variety: 4, effort: 4 };
   const scores = Object.values(result.recipes).flat(2).map(() => rating);
   const score = () => summarize(result, scores, true, "test", Date.now());
+  const generated = [...result.days, ...result.weeks].filter((row) => row.published);
+  console.log("Synthetic generation peak", {
+    cpuMs: Math.max(...generated.map((row) => row.cpuMs ?? 0)),
+    wallMs: Math.max(...generated.map((row) => row.ms)),
+  });
+  if (!generated.every((row) => row.cpuMs !== undefined && row.cpuMs >= 0 && row.ms >= 0)) {
+    throw Error("missing per-request timing");
+  }
+  const day = result.days.find((row) => row.published)!;
+  const original = result.recipes[day.id];
+  result.recipes[day.id] = [{}, {}, {}];
+  if (score().pass) throw Error("review accepted invalid saved output");
+  result.recipes[day.id] = original;
+  const week = result.weeks.find((row) => row.published)!;
+  const saved = week.proposal;
+  delete week.proposal;
+  if (score().pass) throw Error("review accepted missing weekly evidence");
+  week.proposal = saved;
+  const cpu = week.cpuMs;
+  week.cpuMs = 2000;
+  if (score().pass) throw Error("CPU limit ignored");
+  week.cpuMs = cpu;
+  const wall = week.ms;
+  week.ms = 150000;
+  if (score().pass) throw Error("worker lifetime ignored");
+  week.ms = wall;
   if (summarize(result, [rating], true, "test", Date.now()).pass) {
     throw Error("A single rating cannot cover the full batch");
   }
@@ -102,6 +145,74 @@ Deno.test("full runner uses ten independent weekly runs and rejects incomplete o
   if (score().pass) throw Error("deferred pass");
   const limited = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "10" }, model);
   if (limited.calls !== 10 || !limited.pending) throw Error("quota");
+});
+
+Deno.test("a generated proposal survives an interrupted send and drives seven days of delivery", async () => {
+  const { model } = mockModel();
+  const batch = await runLiveEval({ EVAL_MAX_MODEL_CALLS: "5" }, model);
+  const entry = weeklyProfiles[0]!;
+  const id = entry.id + ":1";
+  const state = {
+    version: 3,
+    checked: [],
+    catalog: entry.catalog,
+    plan: chooseWeek(entry, [batch.recipes[id] as Recipe[][]]),
+  };
+  const evidence = batch.weeks.find((row) => row.id === id)!.proposal!;
+  const expected = render(state, "proposal");
+  let cursor = 0;
+  let event = "sunday";
+  let day = 0;
+  let completed = 0;
+  const rpc = (name: string, args?: Record<string, unknown>) => {
+    if (name === "claim_schedule") {
+      return Promise.resolve({ event, slot: event, state, cursor, day, lease: "test" });
+    }
+    if (name === "finish_schedule") {
+      if (event === "sunday" && args?.p_version !== state.version) throw Error("stale version");
+      if (args?.p_cursor) cursor = Number(args.p_cursor);
+      else completed++;
+    }
+    return Promise.resolve(true);
+  };
+  const sent: string[] = [];
+  let interrupt = true;
+  const send = (message: { text?: string }) => {
+    if (interrupt && cursor === 1) {
+      interrupt = false;
+      return Promise.reject(Error("offline"));
+    }
+    sent.push(message.text!);
+    return Promise.resolve();
+  };
+  await runSchedule(101, rpc, send).catch((e) => {
+    if (e.message !== "offline") throw e;
+  });
+  if (cursor !== 1 || completed) throw Error("lost checkpoint");
+  await runSchedule(101, rpc, send);
+  if (
+    sent.length !== evidence.delivery.menuMessages + evidence.delivery.shoppingMessages ||
+    sent.some((message, i) => message !== expected[i]!.text)
+  ) throw Error("missing or repeated proposal");
+  for (day = 0; day < 7; day++) {
+    for (event of ["morning", "lunch", "dinner"]) {
+      cursor = 0;
+      const start = sent.length;
+      await runSchedule(101, rpc, send);
+      const messages = sent.slice(start);
+      const meals = state.plan.meals[day]!.filter((meal) =>
+        event === "morning" || meal.meal === event
+      );
+      if (
+        messages.length !== meals.length ||
+        meals.some((meal, i) => !messages[i]!.includes(meal.title))
+      ) {
+        throw Error("missing daily delivery");
+      }
+    }
+  }
+  if (completed !== 22) throw Error("incomplete week");
+  console.log("Synthetic deliveries", { proposal: "resumed", daily: completed - 1 });
 });
 
 const profile = {
