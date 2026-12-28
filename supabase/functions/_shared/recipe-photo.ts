@@ -34,8 +34,8 @@ export function referencePhoto(
 }
 
 export function hasPhotoCoverage(
-  meals: Pick<DisplayRecipe, "ingredients">[][],
+  meals: Pick<DisplayRecipe, "ingredients" | "source">[][],
   catalog: CatalogIdentity[],
 ) {
-  return meals.every((day) => day.every((meal) => referencePhoto(meal, catalog)));
+  return meals.every((day) => day.every((meal) => meal.source || referencePhoto(meal, catalog)));
 }

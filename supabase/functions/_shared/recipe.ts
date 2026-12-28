@@ -3,7 +3,7 @@ import type { Meal } from "./day.ts";
 
 export type DisplayRecipe =
   & Pick<Meal, "title" | "meal" | "ingredients" | "minutes" | "steps">
-  & Partial<Pick<Meal, "cuisine">>
+  & Partial<Pick<Meal, "cuisine" | "source">>
   & {
     nutrition:
       & Pick<Meal["nutrition"], "kcal" | "protein">
@@ -104,14 +104,22 @@ export function recipeText(recipe: DisplayRecipe, catalog: CatalogIdentity[]) {
       return grams === undefined ? [] : [Math.round(grams) + " g " + key];
     }),
   ];
-  const items = recipe.ingredients.map(({ id, amount }) => {
+  const items = recipe.ingredients.map(({ id, amount }, i) => {
     const item = catalog.find((c) => c.id === id);
     if (!item) throw Error("Missing ingredient");
-    return { item, amount };
+    return { item: { ...item, name: recipe.source?.labels?.[i] ?? item.name }, amount };
   });
   const ingredients = items.map(({ item, amount }) => "• " + measure(item, amount));
+  if (recipe.source?.waterMl) {
+    ingredients.push(
+      "• " + measure({ id: "water", name: "water", unit: "ml" }, recipe.source.waterMl),
+    );
+  }
+  for (const staple of recipe.source?.pantry ?? []) ingredients.push("• " + staple);
   const names = items.map(({ item }) => item.name);
-  const steps = recipe.steps.map((step, index) => index + 1 + ". " + instruction(step, names));
+  const steps = recipe.steps.map((step, index) =>
+    index + 1 + ". " + (recipe.source ? step.text.trim() : instruction(step, names))
+  );
   const meal = recipe.meal.charAt(0).toUpperCase() + recipe.meal.slice(1);
   return [
     meal + " · " + title,

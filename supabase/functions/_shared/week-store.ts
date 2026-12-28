@@ -1,4 +1,5 @@
-import { generateConceptWeek } from "./layout.ts";
+import { publishedMenu } from "./ica-recipes.ts";
+import { publishedWeek } from "./published-week.ts";
 import { planDay } from "./day-store.ts";
 import type { MealGenerator } from "./day.ts";
 import { generateWeek, weekForPurchase, type WeekInput } from "./week.ts";
@@ -33,13 +34,12 @@ export async function freshCatalog(
 
 export async function planFromInventory(
   chat: number,
-  run: string,
   input: Omit<WeekInput, "days" | "stock" | "spentOre">,
-  generate: MealGenerator,
+  { database = rpc, menu = publishedMenu } = {},
 ) {
   const key = { p_chat: chat, p_start: weekForPurchase(input.context.shoppingDate) };
-  const snapshot = await rpc("week_stock", key);
-  const history = await rpc("meal_history", key);
+  const snapshot = await database("week_stock", key);
+  const history = await database("meal_history", key);
   const planning = {
     ...input,
     ...history,
@@ -47,33 +47,31 @@ export async function planFromInventory(
     sunday: snapshot.sunday,
     spentOre: snapshot.spentOre,
   };
-  const progressKey = { p_chat: chat, p_run: run + ":concepts:" + snapshot.revision };
-  const progress = await rpc("load_day", progressKey);
-  const result = await generateConceptWeek(planning, generate, {
-    previous: progress?.recipe,
-    save: async (recipe) => {
-      await rpc("save_day", { ...progressKey, p_revision: 0, p_state: { recipe } });
-    },
-  });
-  if ((await rpc("week_stock", key)).revision !== snapshot.revision) {
-    throw Error("Inventory changed. Replan with the latest stock.");
+  const recipes = await menu(planning);
+  const plan = publishedWeek(planning, recipes);
+  if (!plan) {
+    return {
+      status: "deferred" as const,
+      reason: "No complete week of published recipes fits the current catalog, stock and budget.",
+    };
   }
-  if (result.status !== "ready") return result;
-  const version = await rpc("publish_sunday", {
+  if ((await database("week_stock", key)).revision !== snapshot.revision) {
+    return { status: "deferred" as const };
+  }
+  const version = await database("publish_sunday", {
     p_chat: chat,
-    p_plan: result.plan,
+    p_plan: plan,
     p_catalog: input.catalog,
     p_revision: snapshot.revision,
   });
   if (version === null) return { status: "deferred" as const };
-  return { ...result, version };
+  return { status: "ready" as const, plan, version };
 }
 
 export async function proposeSunday(
   chat: number,
   date: string,
 ): Promise<State | "deferred" | string> {
-  const { geminiGenerator } = await import("./gemini.ts");
   const profile = await rpc("pilot_profile", { p_chat: chat }) as Profile;
   if (validateProfile(profile).length) return "Check the pilot profile before planning.";
   const context: ShoppingContext = {
@@ -86,15 +84,12 @@ export async function proposeSunday(
   const snapshot = await freshCatalog(chat, context);
   const { catalog } = snapshot;
   if (!catalog.length) return "Update the ingredient catalog before Sunday planning.";
-  const result = await planFromInventory(chat, "sunday:" + date, {
+  const result = await planFromInventory(chat, {
     profile,
     catalog,
     context: snapshot.context,
-  }, geminiGenerator(Deno.env.get("GEMINI_API_KEY") ?? "", Deno.env.get("GEMINI_MODEL") ?? ""));
-  if (result.status === "deferred") return "deferred";
-  if (result.status !== "ready" || !("version" in result) || !result.plan) {
-    return "Planning is delayed. Check stock and prices before the next attempt.";
-  }
+  });
+  if (result.status === "deferred") return result.reason ?? "deferred";
   return {
     version: Number(result.version),
     checked: [],
