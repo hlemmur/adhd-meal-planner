@@ -1,6 +1,6 @@
 import { rpc } from "../_shared/rpc.ts";
 import { drain } from "../telegram/worker.ts";
-import { replaceMeal } from "../_shared/replace.ts";
+import { replaceMeal, replaceShopping } from "../_shared/replace.ts";
 import { purchaseReview } from "../_shared/receipt.ts";
 import { extractReceipt } from "../_shared/gemini.ts";
 import { runSchedule } from "../_shared/schedule.ts";
@@ -106,6 +106,7 @@ Deno.serve(async (request) => {
         );
         if (!result.ok || !(await result.json()).ok) return;
       },
+      (job) => replaceShopping(chat, job),
     );
     const scheduled = await runSchedule(chat, rpc, send, (date) => proposeSunday(chat, date));
     return Response.json({ processed, scheduled });
