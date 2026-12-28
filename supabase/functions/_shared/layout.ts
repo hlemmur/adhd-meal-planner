@@ -2,6 +2,7 @@ import {
   allowed,
   type Concept,
   dishHistory,
+  dishIdentity,
   fitConceptPortions,
   mainIngredient,
   mainProtein,
@@ -381,6 +382,45 @@ export async function writeWeek(
   }
   return { status: "failed" as const, reason };
 }
+function rotationConflicts(
+  input: Omit<WeekInput, "days">,
+  layout: { concept: Concept }[][],
+) {
+  const previous = input.previousDay ?? [];
+  const used = new Set(previous.map(dishIdentity));
+  const meals = layout.flat().map((m) => m.concept);
+  const slots = layout[0]!.length;
+  const conflicts = [];
+  const invalid = new Set<Pick<Recipe, "ingredients">>();
+  for (const [index, concept] of meals.entries()) {
+    const day = Math.floor(index / slots);
+    const start = day * slots;
+    const prior = day ? meals.slice(start - slots, start) : previous;
+    const neighbours = [...prior, ...meals.slice(start, index)].filter((m) => !invalid.has(m));
+    const groups = neighbours.map((m) => mainProtein(m, input.catalog));
+    const protein = mainProtein(concept, input.catalog);
+    const repeated = protein && groups.includes(protein);
+    const last = index ? meals[index - 1] : previous.at(-1);
+    const duplicate = used.has(dishIdentity(concept));
+    const sameMain = last && !invalid.has(last) &&
+      mainIngredient(last) === mainIngredient(concept);
+    if (duplicate || sameMain || repeated) {
+      invalid.add(concept);
+      const adjacent = [...neighbours, ...meals.slice(index + 1, start + slots * 2)];
+      conflicts.push({
+        index,
+        selected: concept,
+        avoidProteins: [
+          ...new Set(adjacent.map((m) => mainProtein(m, input.catalog)).filter(Boolean)),
+        ],
+        avoidMain: [last, meals[index + 1]].filter((m) => m !== undefined).map(mainIngredient),
+        duplicate,
+      });
+    } else used.add(dishIdentity(concept));
+  }
+  return conflicts;
+}
+
 export async function generateConceptWeek(
   input: Omit<WeekInput, "days">,
   generate: MealGenerator,
@@ -394,7 +434,7 @@ export async function generateConceptWeek(
   const prompt = {
     concepts: Array.from(
       { length: 7 },
-      (_, day) => slots.map((meal, i) => ({ index: day * slots.length + i, meal })),
+      (_, day) => slots.map((meal, i) => ({ index: day * slots.length + i, day: day + 1, meal })),
     ).flat(),
     targets,
     preferences: profile.preferences,
@@ -448,6 +488,41 @@ export async function generateConceptWeek(
         }))
       );
     let layout = build(output);
+    if (!checkpoint.previous && !input.proteinAlternatives?.length) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const conflicts = rotationConflicts(input, layout);
+        if (!conflicts.length) break;
+        const response = await generate(JSON.stringify({
+          ...prompt,
+          concepts: conflicts.map(({ index }) => prompt.concepts[index]),
+          repair: {
+            criterion: "rotation",
+            reason:
+              "Replace only the listed slots. Change repeated dishes and avoid the listed protein groups and largest ingredients for each index.",
+            conflicts,
+            existing: layout.flat().map(({ concept }, index) => ({
+              index,
+              protein: mainProtein(concept, input.catalog),
+              method: concept.method,
+              style: concept.style,
+              ingredients: concept.ingredients.map((item) => item.id),
+            })),
+          },
+        }));
+        try {
+          const replacements = JSON.parse(response);
+          if (!Array.isArray(replacements) || replacements.length !== conflicts.length) continue;
+          const proposed = [...output];
+          for (const [i, { index }] of conflicts.entries()) proposed[index] = replacements[i];
+          const next = build(proposed);
+          if (rotationConflicts(input, next).length >= conflicts.length) continue;
+          layout = next;
+          output.splice(0, output.length, ...proposed);
+        } catch {
+          // A malformed repair consumes one attempt without replacing the original concepts.
+        }
+      }
+    }
     let preferred: ReturnType<typeof chooseWeek> | undefined;
     let overBudget: OverBudgetError | undefined;
     try {
