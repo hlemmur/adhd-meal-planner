@@ -27,20 +27,18 @@ export async function sendTelegram(
     if (!result.ok || !(await result.json()).ok) throw Error("Delivery failed");
   };
   if (reference) {
-    const license = reference.license === "Public domain"
-      ? ""
-      : "\nhttps://creativecommons.org/" + (reference.license === "CC0 1.0"
-        ? "publicdomain/zero/1.0/"
-        : "licenses/" + reference.license.slice(3).toLowerCase().replace(" ", "/") + "/");
-    const credit = "Serving reference · " + reference.author + " · " + reference.license +
-      " · resized\n" + reference.source + license;
-    const caption = body.text + "\n\n" + credit;
-    const fits = caption.length <= 1024;
+    const url = "https://github.com/hlemmur/adhd-meal-planner/blob/main/docs/photo-credits.md#" +
+      reference.file.replace(/\.jpg$/, "");
+    const credit = '<a href="' + url + '">source</a>';
+    const text = body.text ?? "";
+    const escaped = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    const fits = text.length + "\n\nsource".length <= 1024;
     try {
       const form = new FormData();
       form.set("chat_id", String(chat));
       form.set("photo", await loadPhoto(reference.file), reference.file);
-      form.set("caption", fits ? caption : credit);
+      form.set("parse_mode", "HTML");
+      form.set("caption", fits ? escaped + "\n\n" + credit : credit);
       if (fits && body.reply_markup) form.set("reply_markup", JSON.stringify(body.reply_markup));
       await send("sendPhoto", form);
       if (fits) return;
