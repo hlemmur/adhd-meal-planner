@@ -85,14 +85,23 @@ function options(input: Input, recipes: Recipe[], slot: string) {
 }
 
 export function publishedWeek(input: Input, recipes: Recipe[]) {
-  const slots = (["breakfast", "lunch", "dinner", "snacks"] as const).filter((
-    slot,
-  ) => nutritionTargets(input.profile)[slot].kcal > 0);
+  return assessCoverage(input, recipes).plan;
+}
+
+export function assessCoverage(input: Input, recipes: Recipe[]) {
+  const targets = nutritionTargets(input.profile);
+  const slots = (["breakfast", "lunch", "dinner", "snacks"] as const).filter((slot) =>
+    targets[slot].kcal > 0
+  );
   const bySlot = slots.map((slot) => options(input, recipes, slot));
   const sources = new Set(bySlot.flat().map((c) => c.meal.source.url));
-  if (
-    sources.size < slots.length * 7 || bySlot.some((list) => list.length < 7)
-  ) return;
+  const counts = Object.fromEntries(
+    slots.map((slot, i) => [slot, new Set(bySlot[i]!.map((c) => c.meal.source.url)).size]),
+  );
+  const coverage = { counts, unique: sources.size, required: slots.length * 7 };
+  if (sources.size < coverage.required || Object.values(counts).some((n) => n < 7)) {
+    return { ...coverage, plan: undefined };
+  }
   const complete: Candidate[][][] = [];
   const previous = input.previousDay ?? [];
   const used = new Set(previous.map(dishIdentity));
@@ -131,9 +140,9 @@ export function publishedWeek(input: Input, recipes: Recipe[]) {
   }
   visit(0);
   try {
-    return chooseWeek(input, complete);
+    return { ...coverage, plan: chooseWeek(input, complete) };
   } catch {
-    return;
+    return { ...coverage, plan: undefined };
   }
 }
 

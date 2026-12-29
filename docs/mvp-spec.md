@@ -188,7 +188,7 @@ Published recipes may require ingredients beyond the current catalog. Resolve ea
 
 Keep pending discoveries separate from validated catalog rows. Resolve the food identity, allergens, preparation state, unit and nutrition first. Deduct confirmed usable stock, then price only the missing quantity in full packs. Keep the product mapping separate from dated price observations. An absent offer says nothing about stock. Never use a model-generated price.
 
-Discover candidates from recipes, offers, purchases and chat. Match exact products or resolve ambiguity before merging records. Keep the master catalog independent of plan snapshots. A receipt can establish a purchase before a product is eligible for planning. A regular-price source for the full BEA assortment still needs verification.
+Discover candidates from recipes, offers, purchases and chat. Match exact products or resolve ambiguity before merging records. Keep the master catalog independent of plan snapshots. A receipt can establish a purchase before a product is eligible for planning. Use verified BEA observations from Matkollen as buffered estimates with a link to the original price, an exact ICA label and a verified pack. Keep unconfirmed store stock visible.
 
 ### Example Telegram proposal
 

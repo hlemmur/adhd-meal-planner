@@ -283,3 +283,52 @@ Deno.test("Sunday publishes only complete sourced weeks and checks stock revisio
     ) throw Error("invalid publication");
   }
 });
+
+Deno.test("accept reviewed publisher metadata only when the recipe and original photo share the approved site", () => {
+  const url = "https://carbgirl.com/pesto-spaghetti-tomatoes/";
+  const image = "https://carbgirl.com/wp-content/uploads/2026/04/pesto.jpg";
+  const record = {
+    ...data,
+    url: undefined,
+    mainEntityOfPage: url,
+    recipeYield: ["2", "2 servings"],
+    image: [image],
+  };
+  const html = (obj: unknown) => page({ "@graph": [{ "@type": "WebPage" }, obj] });
+  const result = parsePublishedRecipe(html(record), url);
+  if (result?.source.image !== image || result.portions !== 2) {
+    throw Error("missing original recipe");
+  }
+  for (
+    const bad of [{ ...record, image: [image.replace("carbgirl.com", "earthtoveg.com")] }, {
+      ...record,
+      mainEntityOfPage: url + "other/",
+    }, { ...record, image: [] }]
+  ) {
+    if (parsePublishedRecipe(html(bad), url)) throw Error("unverified source");
+  }
+});
+
+import { assessCoverage } from "../supabase/functions/_shared/published-week.ts";
+Deno.test("coverage reports distinct meals per slot after exclusions and pricing, without publishing an incomplete week", () => {
+  const missing = examples.filter((m) => m.meal !== "dinner");
+  const invalid = {
+    ...examples[2]!,
+    source: { ...examples[2]!.source, url: "https://www.ica.se/recept/invalid-123/" },
+    ingredients: [{ id: "not-in-catalog", amount: 5 }],
+  };
+  const trial = assessCoverage(input, [...missing, missing[0]!, invalid]);
+  if (
+    trial.plan || trial.counts.breakfast !== 7 || trial.counts.lunch !== 7 ||
+    trial.counts.dinner !== 0 || trial.unique !== 14
+  ) throw Error("coverage counted unusable recipes");
+  const ready = assessCoverage(input, examples);
+  if (!ready.plan || ready.unique !== 21 || ready.plan.meals.length !== 7) {
+    throw Error("full week unavailable");
+  }
+  const unpriced = assessCoverage({
+    ...input,
+    catalog: input.catalog.map((i) => ({ ...i, pack: undefined })),
+  }, examples);
+  if (unpriced.unique || unpriced.plan) throw Error("unpriced recipes counted");
+});

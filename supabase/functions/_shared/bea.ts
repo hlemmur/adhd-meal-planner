@@ -39,6 +39,10 @@ function indirectEvidence(input: Record<string, unknown>, size: number): PriceEv
     quality: row.quality,
   };
 }
+export const matkollenBea = "https://matkollen.nu/butik/ica/ica-kvantum-bea-livsmedel-1003686";
+export function isMatkollen(source: unknown): source is string {
+  return typeof source === "string" && /^https:\/\/matkollen\.nu\/produkt\/\d+$/.test(source);
+}
 export function verifiedPack(input: Record<string, unknown>): Observation {
   const {
     ean,
@@ -53,6 +57,9 @@ export function verifiedPack(input: Record<string, unknown>): Observation {
     evidence,
   } = input;
   const indirect = indirectEvidence(input, Number(packSize));
+  const external = isMatkollen(source) && input.store === matkollenBea && channel === "store" &&
+    typeof input.label === "string" &&
+    /^https:\/\/www\.ica\.se\/produkt\/[a-z0-9-]+-\d+\/$/.test(input.label) && !indirect;
   const regularOre = indirect
     ? Math.ceil(indirect.ore * Number(packSize) / indirect.amount)
     : input.regularOre;
@@ -65,7 +72,7 @@ export function verifiedPack(input: Record<string, unknown>): Observation {
     typeof regularOre !== "number" || !Number.isSafeInteger(regularOre) || regularOre <= 0 ||
     typeof observedAt !== "string" || !Number.isFinite(Date.parse(observedAt)) ||
     Date.parse(observedAt) > Date.now() ||
-    typeof source !== "string" || !source.startsWith("https://www.ica.se/") ||
+    typeof source !== "string" || (!source.startsWith("https://www.ica.se/") && !external) ||
     typeof evidence !== "string" || !evidence.trim()
   ) {
     throw Error("Invalid BEA pack evidence");
@@ -83,6 +90,7 @@ export function verifiedPack(input: Record<string, unknown>): Observation {
     indirect,
     observedAt,
     source,
+    ...(external ? { store: matkollenBea, label: input.label as string } : {}),
     stock: "unknown",
     validTo: "",
     member: false,
@@ -94,6 +102,8 @@ export function verifiedPack(input: Record<string, unknown>): Observation {
   };
 }
 export type Observation = {
+  store?: string;
+  label?: string;
   id: string;
   name: string;
   brand: string;
@@ -339,8 +349,8 @@ export function currentPack(
   ).sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
   const latest = regular[0];
   if (latest?.stock === "unavailable") return null;
-  const fresh = regular.find((row) => !row.indirect && pricePacks({ ...row, validTo: "" }, 1, ctx));
-  const direct = regular.filter((row) => !row.indirect);
+  const direct = regular.filter((row) => !row.indirect && !isMatkollen(row.source));
+  const fresh = direct.find((row) => pricePacks({ ...row, validTo: "" }, 1, ctx));
   const price = fresh
     ? { ...fresh, validTo: "", validFrom: undefined }
     : estimateFromHistory(direct, ctx.now, ctx.channel) ??
@@ -367,7 +377,7 @@ export function pricePacks(item: Observation, count: number, ctx: ShoppingContex
   const age = Date.parse(ctx.now) - Date.parse(item.observedAt);
   if (
     !Number.isSafeInteger(count) || count <= 0 || !(age >= 0 && age <= 86400000) ||
-    item.indirect && !item.estimate ||
+    (item.indirect || isMatkollen(item.source)) && !item.estimate ||
     !item.channels.includes(ctx.channel) || item.stock === "unavailable"
   ) return null;
   if (
@@ -387,7 +397,7 @@ export function pricePacks(item: Observation, count: number, ctx: ShoppingContex
     ore: total,
     bundles,
     estimated: !!item.estimate || !!(remaining && item.fallback?.estimate),
-    source: item.source,
+    source: remaining && item.fallback?.estimate ? item.fallback.source : item.source,
     stock: item.stock,
   };
 }
