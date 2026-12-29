@@ -77,6 +77,14 @@ direct evidence is unavailable. It retries the offer page three times in total
 and uses regular evidence if the page stays unavailable. Run `tests/bea.sql`
 and `tests/price_history.sql` on a migrated local stack to check imports and access.
 
+For a BEA shelf-price observation from [Matkollen](https://matkollen.nu/butik/ica/ica-kvantum-bea-livsmedel-1003686),
+match the exact product, brand and pack to the published ICA label. Include
+the specific Matkollen product URL as `source`, the BEA listing URL as `store`,
+the canonical ICA product URL as `label` and the time of observation. Only
+use an unconditional store price, with the original amount in `regularOre`.
+The planner applies the existing 10% estimate margin and 30-day expiry and
+links each such price in the shopping list.
+
 ## Architecture and references
 
 - TypeScript in Supabase Edge Functions (Deno); PostgreSQL stores durable state.
@@ -121,7 +129,7 @@ minute through `dispatch_worker` after Vault has `consumer_function_url` and
 `internal_job_secret`. A failed send leaves the job available for retry after
 60 seconds. A network timeout after delivery may result in a repeated message.
 Sunday planning and meal swaps use the saved catalogue, current confirmed stock
-and reviewed [ICA recipes](supabase/functions/_shared/ica-recipes.ts). Each
+and reviewed [published recipes](supabase/functions/_shared/ica-recipes.ts). Each
 recipe's source page and original image must be accessible. If the ingredient
 mapping or publisher's record changes, the planner skips that dish. An incomplete
 week stays pending. The legacy model evaluation measures the earlier planner. Pause

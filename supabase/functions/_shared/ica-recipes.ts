@@ -5,6 +5,7 @@ import { matchIngredient } from "./catalog.ts";
 
 type Entry = {
   slug: string;
+  page?: string;
   fingerprint: string;
   title: string;
   cuisine: string;
@@ -502,10 +503,57 @@ export const library: Entry[] = [
       "Halve the tomatoes and slice the spring onions. Serve with the curry and rice.",
     ],
   },
+  {
+    slug: "pesto-spaghetti-tomatoes",
+    page: "https://carbgirl.com/pesto-spaghetti-tomatoes/",
+    fingerprint: "1c175a480d6f88bbbde68075",
+    title: "Pesto spaghetti with roasted tomatoes",
+    cuisine: "Italian",
+    equipment: ["stove"],
+    ingredients: { pasta: 127.5, basilikapesto: 30, plommontomat: 120, olivolja: 15 },
+    pantry: ["salt"],
+    steps: [
+      "Cook the spaghetti in salted water until al dente. Save some cooking water before draining.",
+      "Halve the tomatoes and sauté in olive oil over medium-high heat with a pinch of salt until softened.",
+      "Stir a little reserved water into the pesto to make a creamy sauce. Toss with the spaghetti and top with the tomatoes.",
+    ],
+  },
+  {
+    slug: "3-ingredient-one-pot-vegan-pesto-pasta",
+    page: "https://earthtoveg.com/3-ingredient-one-pot-vegan-pesto-pasta/",
+    fingerprint: "3d917c7b94f079919d8c88a4",
+    title: "One-pot vegan pesto pasta with broccoli",
+    cuisine: "Italian",
+    equipment: ["stove"],
+    ingredients: { pasta: 85, broccoli: 90, "vegansk pesto": 60 },
+    waterMl: 237,
+    pantry: ["salt"],
+    steps: [
+      "Bring the dry pasta and water to a boil in a covered pot. Lower the heat and stir occasionally.",
+      "After 5 minutes, stir in the broccoli florets. Cover and simmer until the pasta is tender.",
+      "Take the pot off the heat, stir in vegan pesto and season with salt.",
+    ],
+  },
+  {
+    slug: "spaghetti-aglio-e-olio",
+    page: "https://www.insidetherustickitchen.com/spaghetti-aglio-e-olio/",
+    fingerprint: "6bcfc969294fd9b3b52e9200",
+    title: "Spaghetti aglio e olio",
+    cuisine: "Italian",
+    equipment: ["stove"],
+    ingredients: { pasta: 100, vitlök: 3, "röd chili": 3.75, olivolja: 18.75 },
+    pantry: ["salt"],
+    steps: [
+      "Boil the spaghetti in salted water until al dente. Slice the garlic and finely chop the chilli.",
+      "Warm the oil in a pan over medium-low heat. Add the garlic and chilli and cook gently until fragrant, keeping the garlic pale.",
+      "Drain the spaghetti, reserving a little cooking water. Toss with the garlic oil, a splash of that water and a pinch of salt.",
+      "Serve with a drizzle of olive oil.",
+    ],
+  },
 ];
 
 export function recipeUrl(entry: Entry) {
-  return "https://www.ica.se/recept/" + entry.slug + "/";
+  return entry.page ?? "https://www.ica.se/recept/" + entry.slug + "/";
 }
 
 export async function fingerprint(recipe: PublishedRecipe) {
@@ -526,6 +574,8 @@ export async function fingerprint(recipe: PublishedRecipe) {
 }
 
 const englishLabels: Record<string, string> = {
+  "röd chili": "red chilli",
+  "vegansk pesto": "vegan pesto",
   havregryn: "oats",
   mjölk: "milk",
   linfrö: "flaxseed",

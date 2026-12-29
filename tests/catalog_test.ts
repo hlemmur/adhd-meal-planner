@@ -108,3 +108,76 @@ Deno.test("verified nutrition stays separate from a missing pack and resolves wi
     throw Error("missing nutrition");
   }
 });
+
+import { pricePacks } from "../supabase/functions/_shared/bea.ts";
+import { render } from "../supabase/functions/_shared/checklist.ts";
+Deno.test("BEA third-party observations retain their source, charge the buffer once and expire", () => {
+  const source = "https://matkollen.nu/produkt/101";
+  const evidence = {
+    ...item.pack,
+    source,
+    store: "https://matkollen.nu/butik/ica/ica-kvantum-bea-livsmedel-1003686",
+    label: "https://www.ica.se/produkt/example-123/",
+    evidence: "BEA price observed through Matkollen",
+  };
+  const product = validateCatalog([{ ...item, pack: evidence }])[0]!;
+  const context = {
+    shoppingDate: "2026-12-25",
+    now: "2026-12-25T10:00:00Z",
+    channel: "store" as const,
+    member: false,
+    selfScan: false,
+  };
+  for (const days of [0, 14, 31]) {
+    const ctx = {
+      ...context,
+      now: new Date(Date.parse(context.now) + days * 86400000).toISOString(),
+    };
+    const result = resolveIngredient(
+      { id: item.id, unit: "g", basis: "raw", amount: 1100, usable: 0 },
+      [product],
+      [],
+      ctx,
+    );
+    if (days > 30) {
+      if (result.status !== "unpriced") throw Error("expired price");
+      continue;
+    }
+    if (
+      result.status !== "priced" || result.ore !== 6578 || !result.estimated ||
+      result.source !== source ||
+      pricePacks(result.pack, 2, ctx)?.ore !== 6578
+    ) throw Error("wrong estimate");
+    const plan = {
+      cart: [{ ...result, id: item.id }],
+      start: ctx.shoppingDate,
+      cartOre: result.ore,
+      remainingOre: 5000,
+      spentOre: 0,
+      usesMargin: false,
+      meals: [],
+    };
+    const message =
+      render({ plan, catalog: [product], checked: [], version: 1 }, "shopping")[0]!.text;
+    if (!message?.includes('<a href="' + source + '">Matkollen</a>')) {
+      throw Error("missing price attribution");
+    }
+  }
+  for (
+    const invalid of [
+      { store: "https://matkollen.nu/butik/ica/different-123" },
+      { source: "https://matkollen.nu/sok?q=rice" },
+      { channel: "online" },
+      { label: "https://example.invalid" },
+      { store: undefined },
+    ]
+  ) {
+    let rejected = false;
+    try {
+      verifiedPack({ ...evidence, ...invalid });
+    } catch {
+      rejected = true;
+    }
+    if (!rejected) throw Error("accepted unverifiable price");
+  }
+});

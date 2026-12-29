@@ -3,8 +3,10 @@ import type { CatalogIdentity } from "./catalog.ts";
 import { type DisplayRecipe, recipeText, recipeTitle } from "./recipe.ts";
 import { type ReferencePhoto, referencePhoto } from "./recipe-photo.ts";
 import type { RecipeSource } from "./published.ts";
+import { isMatkollen } from "./bea.ts";
 type Plan = ReturnType<typeof planWeek>;
 type Line = Pick<Plan["cart"][number], "id" | "ore" | "packs" | "estimated" | "stock"> & {
+  source?: string;
   bundles?: number;
   pack: Pick<Plan["cart"][number]["pack"], "name" | "packSize" | "unit" | "category" | "validTo">;
 };
@@ -179,6 +181,7 @@ function shoppingList(plan: State["plan"]): Message[] {
         : "";
       const row = "• " + name + " · " + size + " · " + price +
         (c.estimated && c.ore > 0 ? " estimated" : "") +
+        (isMatkollen(c.source) ? ' · <a href="' + c.source + '">Matkollen</a>' : "") +
         offer +
         (unknown !== plan.cart.length && c.stock === "unknown" ? " · stock unknown" : "");
       const prefix = first ? "\n\n" + heading + "\n" : "\n";

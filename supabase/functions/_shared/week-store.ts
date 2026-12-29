@@ -1,5 +1,5 @@
 import { publishedMenu } from "./ica-recipes.ts";
-import { publishedWeek } from "./published-week.ts";
+import { assessCoverage } from "./published-week.ts";
 import { planDay } from "./day-store.ts";
 import type { MealGenerator } from "./day.ts";
 import { generateWeek, weekForPurchase, type WeekInput } from "./week.ts";
@@ -48,11 +48,14 @@ export async function planFromInventory(
     spentOre: snapshot.spentOre,
   };
   const recipes = await menu(planning);
-  const plan = publishedWeek(planning, recipes);
+  const { plan, unique, required } = assessCoverage(planning, recipes);
   if (!plan) {
     return {
       status: "deferred" as const,
-      reason: "No complete week of published recipes fits the current catalog, stock and budget.",
+      reason: unique < required
+        ? "I found " + unique + " of " + required +
+          " distinct recipes with photos and verified ingredients. Check the catalog and prices."
+        : "I couldn't build a full week within the current stock, budget and rotation rules.",
     };
   }
   if ((await database("week_stock", key)).revision !== snapshot.revision) {
